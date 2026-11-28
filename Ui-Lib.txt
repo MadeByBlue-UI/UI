@@ -15425,6 +15425,99 @@ function Window:CreateRecentTab(name, icon)
 	return tab
 end
 
+-- [PATCH fav-box] Favoris + Récents dans UN SEUL bloc (au lieu d'un onglet) : une Tabbox à deux pages.
+--   blk:CreateFavoritesBox({ Tabs = { "Favorites", "Recent" }, Icons = { "star", "history" } })
+--   Page 1 : les éléments marqués d'une ★ (copies synchronisées avec les originaux, groupées par onglet · bloc).
+--   Page 2 : les derniers éléments que tu as modifiés (le plus récent en haut).
+--   Le contenu est reconstruit quand l'onglet qui contient le bloc est affiché, quand tu changes de page, et quand tu ajoutes / retires une ★
+--   pendant que cet onglet est ouvert. Rien ne tourne en continu. Library.HasFavoritesBox = true (pour savoir si la lib le propose).
+Library.HasFavoritesBox = true
+function Block:CreateFavoritesBox(o)
+	o = type(o) == "table" and o or {}
+	local names = type(o.Tabs) == "table" and o.Tabs or {}
+	local icons = type(o.Icons) == "table" and o.Icons or {}
+	local nameF, nameR = tostring(names[1] or "Favorites"), tostring(names[2] or "Recent")
+	self._noFav = true   -- pas d'étoile sur les copies (les sous-blocs de la Tabbox en héritent)
+	local fb = {}
+	local tb
+	local rebuild
+
+	local function proxy(blk, ent)
+		local po = {}
+		for k, v in pairs(ent.Opts) do po[k] = v end
+		po.Flag = nil
+		po.Favorite = false
+		po.Keybind = nil   -- la touche reste sur l'élément d'origine
+		local item = ent.Item
+		if ent.Kind ~= "Button" then
+			local ok, cur = pcall(function() return item.Get() end)
+			if ok and cur ~= nil then po.Default = cur end
+			po.Callback = function(...)
+				local a, b = ...
+				pcall(item.Set, item, (b ~= nil and typeof(a) ~= "Color3") and { a, b } or a, typeof(a) == "Color3" and b or nil)
+			end
+		end
+		pcall(function() blk["Create" .. ent.Kind](blk, po) end)
+	end
+	local function clear(sb)
+		for _, c in ipairs(sb.Body:GetChildren()) do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+		sb.Entries = {}
+	end
+	local function buildFav(sb)
+		local keys = {}
+		for k in pairs(Library.Favorites) do
+			if Library.FavEntries[k] then keys[#keys + 1] = k end
+		end
+		table.sort(keys)
+		if #keys == 0 then
+			sb:CreateParagraph({ Title = "No favorites", Content = "Click the ★ at the top left of any element to add it here." })
+			return
+		end
+		local last
+		for _, k in ipairs(keys) do
+			local ent = Library.FavEntries[k]
+			local group = tostring(ent.Tab) .. " · " .. tostring(ent.Block)
+			if group ~= last then sb:CreateSection(group) last = group end
+			proxy(sb, ent)
+		end
+	end
+	local function alive() return tb and tb[1] and tb[1].Frame and tb[1].Frame.Parent ~= nil end
+
+	tb = self:CreateTabbox({
+		Tabs = { { Name = nameF, Icon = icons[1] or "star" }, { Name = nameR, Icon = icons[2] or "history" } },
+		Callback = function(page) if rebuild then rebuild(page) end end,
+	})
+	rebuild = function(which)
+		if not alive() then return end
+		if which == nil or which == nameF then clear(tb[1]) buildFav(tb[1]) end
+		if which == nil or which == nameR then clear(tb[2]) Library:_buildRecent(tb[2]) end
+	end
+	fb.Refresh = function() rebuild(nil) end
+	fb.Tabbox = tb
+	fb.Instance = tb[1] and tb[1].Frame
+
+	-- reconstruit quand l'onglet qui contient ce bloc est affiché (la liste a pu changer dans un autre onglet)
+	local tab = self.Tab
+	if tab then
+		local prev = tab.OnSelect
+		tab.OnSelect = function()
+			if prev then prev() end
+			task.defer(function() rebuild(nil) end)
+		end
+	end
+	-- ★ ajoutée / retirée pendant que cet onglet est affiché
+	local prevHook = Library._onFavChanged
+	Library._onFavChanged = function()
+		if prevHook then pcall(prevHook) end
+		local w = Library.Window
+		if alive() and w and tab and w.Current == tab then task.defer(function() rebuild(nil) end) end
+	end
+	rebuild(nil)
+	return fb
+end
+
 -- ============================================================================
 -- ALERTES JOUEURS : notifications quand un ami (ou un joueur surveillé) rejoint / quitte le serveur, quand tu meurs...
 --   Réglages : Paramètres > « Alertes joueurs » (sauvegardés automatiquement, flags « ui.alert.* »).
