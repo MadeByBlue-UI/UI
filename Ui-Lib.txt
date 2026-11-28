@@ -1,3 +1,4 @@
+-- [PATCH picker-lazy] CreatePlayerPicker : un sélecteur de joueurs CACHÉ n'est plus reconstruit à chaque arrivée / départ (freeze ~1 s avec beaucoup de sélecteurs) ; il est rafraîchi quand il redevient visible. Non testé en jeu.
 -- [PATCH perf3] consoles par lots · pollers allégés · fond animé / trou noir / contour / reflets CONSERVÉS (gatés) · petits effets de saisie sécurisés · registres purgés · Ctrl+T « trou noir » et scènes 3D retirés.
 -- [PATCH perf] CornerObjects purgé automatiquement · graphiques allégés (COLS 120->40, 60->30 Hz).
 --[[
@@ -19438,13 +19439,74 @@ do
 			muted -= 1
 			if #keep ~= #before then emit() end   -- un joueur sélectionné est parti : le script est prévenu
 		end
-		local function schedule()
-			if pending then return end
-			pending = true
-			task.defer(function()
-				pending = false
-				refresh()
+		-- [PATCH picker-lazy] AVANT : à chaque arrivée / départ, CHAQUE sélecteur de joueurs (22 dans INVINCIBLE) détruisait puis recréait
+		-- toutes ses lignes (≈ 9 Instances + 5 connexions par joueur), même caché dans un onglet fermé : des milliers d'Instances dans la même
+		-- frame = freeze d'environ 1 s à chaque join / leave (ami ou pas). MAINTENANT : un sélecteur caché est seulement marqué « à rafraîchir »
+		-- et n'est reconstruit que lorsqu'il redevient visible (au plus 3 par 0,25 s). Un sélecteur visible se rafraîchit comme avant.
+		local dirty, queued = false, false
+		local function shown()
+			local obj = frame
+			if not (obj and obj.Parent) then return false end
+			while obj do
+				if obj:IsA("GuiObject") then
+					if not obj.Visible then return false end
+				elseif obj:IsA("ScreenGui") then
+					return obj.Enabled
+				end
+				obj = obj.Parent
+			end
+			return true
+		end
+		local function flush()
+			queued = false
+			if not dirty then return end
+			dirty = false
+			refresh()
+		end
+		local PP = Library._ppState
+		if not PP then PP = { list = {}, running = false, tracked = false } Library._ppState = PP end
+		local function ppKick()
+			if not PP.tracked then
+				PP.tracked = true
+				track({ Disconnect = function() PP.running = false table.clear(PP.list) PP.tracked = false end })
+			end
+			if PP.running then return end
+			PP.running = true
+			task.spawn(function()
+				while PP.running do
+					task.wait(0.25)
+					local done = 0
+					for i = #PP.list, 1, -1 do
+						local e = PP.list[i]
+						if e.dead() then
+							table.remove(PP.list, i)
+						elseif e.shown() then
+							table.remove(PP.list, i)
+							pcall(e.flush)
+							done += 1
+							if done >= 3 then break end
+						end
+					end
+					if #PP.list == 0 then PP.running = false end
+				end
 			end)
+		end
+		local function schedule()
+			if shown() then
+				dirty = true
+				if pending then return end
+				pending = true
+				task.defer(function()
+					pending = false
+					flush()
+				end)
+			else
+				dirty = true
+				if queued then return end
+				queued = true
+				PP.list[#PP.list + 1] = { flush = flush, shown = shown, dead = function() return not (frame and frame.Parent) end }
+				ppKick()
+			end
 		end
 
 		local o2 = table.clone(o)
@@ -19473,7 +19535,25 @@ do
 		track(Players.PlayerRemoving:Connect(function(p)
 			leaving[p] = true
 			if pconn[p] then pconn[p]:Disconnect() pconn[p] = nil end
-			schedule()
+			-- le joueur partant est sélectionné ici : on rafraîchit tout de suite (le script doit être prévenu), même si le sélecteur est caché
+			local wasSel = false
+			pcall(function()
+				for _, n in ipairs(selectedNames()) do
+					if n == p.Name then wasSel = true break end
+				end
+			end)
+			if wasSel then
+				dirty = true
+				if not pending then
+					pending = true
+					task.defer(function()
+						pending = false
+						flush()
+					end)
+				end
+			else
+				schedule()
+			end
 		end))
 		track({ Disconnect = function()
 			for _, c in pairs(pconn) do c:Disconnect() end
