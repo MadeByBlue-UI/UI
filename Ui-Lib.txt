@@ -2702,12 +2702,12 @@ local NOTIF_ICON = { Info = "i", Success = "+", Warning = "!", Error = "x", Load
 local NOTIF_LOGO = "rbxassetid://5436396975"   -- logo affiché à la place de la pastille blanche (Library.NotifLogo pour le changer)
 local NOTIF_LOGO_SIZE = 46                      -- taille du logo en pixels (Library.NotifLogoSize pour changer ; ~44 max avant d'être rogné)
 -- Logo des notifications = icône Lucide « galaxy » (Library.NotifLogoIcon = "autre-nom" pour changer, "" pour revenir à NOTIF_LOGO).
--- Taille : Library.NotifLogoIconSize (60 par défaut, dans la pastille). Si Lucide n'est pas disponible, on retombe sur NOTIF_LOGO.
+-- Taille : Library.NotifLogoIconSize (58 % de la pastille par défaut). Si Lucide n'est pas disponible, on retombe sur NOTIF_LOGO.
 Library.NotifLogoIcon = Library.NotifLogoIcon or "galaxy"
 local function applyNotifLogo(img, tint)
 	local name = Library.NotifLogoIcon
 	if type(name) == "string" and name ~= "" and Library.ApplyIcon(img, name) then
-		local s = Library.NotifLogoIconSize or 60
+		local s = Library.NotifLogoIconSize or math.floor((Library.NotifBadgeSize or 100) * 0.58)
 		img.Size = UDim2.fromOffset(s, s)
 		img.ImageColor3 = tint or T.Text
 		return true
@@ -2945,6 +2945,10 @@ end
 function Library:SetNotifWidth(w)
 	Library.NotifWidth = math.clamp(tonumber(w) or 300, 220, 460)
 	applyNotifPos()
+end
+
+function Library:SetNotifBadgeSize(px)
+	Library.NotifBadgeSize = math.clamp(tonumber(px) or 100, 40, 220)
 end
 
 function Library:SetNotifMuted(v) Library.NotifMuted = v and true or false end
@@ -3695,12 +3699,13 @@ function Library:Notify(o)
 	local sheenGrad = new("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.93), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 
+	local BS = math.floor(Library.NotifBadgeSize or 100)   -- taille de la pastille du logo (Library:SetNotifBadgeSize)
 	local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, BackgroundTransparency = 1,
 		ZIndex = 6 }, card)
 	new("UIPadding", { PaddingTop = UDim.new(0, 16), PaddingBottom = UDim.new(0, 22),
-		PaddingLeft = UDim.new(0, 138), PaddingRight = UDim.new(0, 18) }, inner)
+		PaddingLeft = UDim.new(0, BS + 34), PaddingRight = UDim.new(0, 18) }, inner)
 	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = BYORDER, VerticalAlignment = Enum.VerticalAlignment.Center }, inner)
-	new("UISizeConstraint", { MinSize = Vector2.new(0, 124) }, inner)   -- hauteur mini : la pastille de 104 px doit tenir, texte centré
+	new("UISizeConstraint", { MinSize = Vector2.new(0, BS + 20) }, inner)   -- hauteur mini : la pastille de 104 px doit tenir, texte centré
 	local CT = 0.2   -- transparence finale du texte secondaire (blanc légèrement adouci, pas de gris terne)
 	local titleL = label(inner, o.Title or "Notification", 16, { Font = F_BOLD, Size = UDim2.new(1, -40, 0, 22),
 		LayoutOrder = 1, TextTransparency = 1, ZIndex = 6 })
@@ -3721,10 +3726,10 @@ function Library:Notify(o)
 		ZIndex = 6 }, card)
 
 	-- pastille d'icône (+ onde, + spinner)
-	local icoHold = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 18, 0.5, 0), Size = UDim2.new(0, 104, 0, 104),
+	local icoHold = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 18, 0.5, 0), Size = UDim2.new(0, BS, 0, BS),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, card)
 	local pulse = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(104, 104), BackgroundTransparency = 1, BorderSizePixel = 0 }, icoHold)
+		Size = UDim2.fromOffset(BS, BS), BackgroundTransparency = 1, BorderSizePixel = 0 }, icoHold)
 	new("UICorner", { CornerRadius = UDim.new(1, 0) }, pulse)
 	local pulseSt = new("UIStroke", { Color = T.Accent, Thickness = 2, Transparency = 1 }, pulse)
 	local ico = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
@@ -3896,7 +3901,7 @@ function Library:Notify(o)
 			icoImg.ImageRectOffset = Vector2.new(0, 0)
 			icoImg.ImageRectSize = Vector2.new(0, 0)
 			icoImg.ImageColor3 = Color3.new(1, 1, 1)
-			icoImg.Size = UDim2.fromOffset(80, 80)
+			icoImg.Size = UDim2.fromOffset(math.floor(BS * 0.77), math.floor(BS * 0.77))
 			icoImg.ScaleType = Enum.ScaleType.Crop
 			icoImgCorner.CornerRadius = UDim.new(1, 0)
 		else
@@ -3929,9 +3934,9 @@ function Library:Notify(o)
 		ico.Rotation = (kind == "Success") and -90 or 0
 		tween(icoScale, { Scale = 1 }, 0.5, BACK)
 		if kind == "Success" then tween(ico, { Rotation = 0 }, 0.5) end
-		pulse.Size = UDim2.fromOffset(104, 104)
+		pulse.Size = UDim2.fromOffset(BS, BS)
 		pulseSt.Transparency = 0.15
-		tween(pulse, { Size = UDim2.fromOffset(184, 184) }, 0.75)
+		tween(pulse, { Size = UDim2.fromOffset(math.floor(BS * 1.75), math.floor(BS * 1.75)) }, 0.75)
 		tween(pulseSt, { Transparency = 1 }, 0.75)
 		if not Library.Animations then return end
 		if kind == "Error" then
@@ -4346,9 +4351,9 @@ function Library:Notify(o)
 			task.delay(dur / math.max(Library.AnimSpeed or 1, 0.05), function()
 				if dead or not entryCleanup then return end
 				entryCleanup()
-				pulse.Size = UDim2.fromOffset(104, 104)
+				pulse.Size = UDim2.fromOffset(BS, BS)
 				pulseSt.Transparency = 0.15
-				tween(pulse, { Size = UDim2.fromOffset(184, 184) }, 0.75)
+				tween(pulse, { Size = UDim2.fromOffset(math.floor(BS * 1.75), math.floor(BS * 1.75)) }, 0.75)
 				tween(pulseSt, { Transparency = 1 }, 0.75)
 				shinePlay()
 				applyMode()
