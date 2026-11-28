@@ -2707,7 +2707,7 @@ Library.NotifLogoIcon = Library.NotifLogoIcon or "galaxy"
 local function applyNotifLogo(img, tint)
 	local name = Library.NotifLogoIcon
 	if type(name) == "string" and name ~= "" and Library.ApplyIcon(img, name) then
-		local s = Library.NotifLogoIconSize or math.floor((Library.NotifBadgeSize or 100) * 0.58)
+		local s = Library.NotifLogoIconSize or math.floor((Library.NotifBadgeSize or 52) * 0.58)
 		img.Size = UDim2.fromOffset(s, s)
 		img.ImageColor3 = tint or T.Text
 		return true
@@ -2948,7 +2948,7 @@ function Library:SetNotifWidth(w)
 end
 
 function Library:SetNotifBadgeSize(px)
-	Library.NotifBadgeSize = math.clamp(tonumber(px) or 100, 40, 220)
+	Library.NotifBadgeSize = math.clamp(tonumber(px) or 52, 40, 220)
 end
 
 function Library:SetNotifMuted(v) Library.NotifMuted = v and true or false end
@@ -3699,13 +3699,13 @@ function Library:Notify(o)
 	local sheenGrad = new("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.93), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 
-	local BS = math.floor(Library.NotifBadgeSize or 100)   -- taille de la pastille du logo (Library:SetNotifBadgeSize)
+	local BS = math.floor(Library.NotifBadgeSize or 52)   -- taille de la pastille du logo (Library:SetNotifBadgeSize)
 	local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, BackgroundTransparency = 1,
 		ZIndex = 6 }, card)
 	new("UIPadding", { PaddingTop = UDim.new(0, 16), PaddingBottom = UDim.new(0, 22),
-		PaddingLeft = UDim.new(0, BS + 34), PaddingRight = UDim.new(0, 18) }, inner)
+		PaddingLeft = UDim.new(0, BS + 32), PaddingRight = UDim.new(0, 18) }, inner)
 	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = BYORDER, VerticalAlignment = Enum.VerticalAlignment.Center }, inner)
-	new("UISizeConstraint", { MinSize = Vector2.new(0, BS + 20) }, inner)   -- hauteur mini : la pastille de 104 px doit tenir, texte centré
+	new("UISizeConstraint", { MinSize = Vector2.new(0, BS + 8) }, inner)   -- hauteur mini : la pastille de 104 px doit tenir, texte centré
 	local CT = 0.2   -- transparence finale du texte secondaire (blanc légèrement adouci, pas de gris terne)
 	local titleL = label(inner, o.Title or "Notification", 16, { Font = F_BOLD, Size = UDim2.new(1, -40, 0, 22),
 		LayoutOrder = 1, TextTransparency = 1, ZIndex = 6 })
