@@ -2701,6 +2701,24 @@ local notifEntries = {}
 local NOTIF_ICON = { Info = "i", Success = "+", Warning = "!", Error = "x", Loading = "" }
 local NOTIF_LOGO = "rbxassetid://5436396975"   -- logo affiché à la place de la pastille blanche (Library.NotifLogo pour le changer)
 local NOTIF_LOGO_SIZE = 46                      -- taille du logo en pixels (Library.NotifLogoSize pour changer ; ~44 max avant d'être rogné)
+-- Logo des notifications = icône Lucide « galaxy » (Library.NotifLogoIcon = "autre-nom" pour changer, "" pour revenir à NOTIF_LOGO).
+-- Taille : Library.NotifLogoIconSize (26 par défaut). Si Lucide n'est pas disponible, on retombe sur NOTIF_LOGO.
+Library.NotifLogoIcon = Library.NotifLogoIcon or "galaxy"
+local function applyNotifLogo(img, tint)
+	local name = Library.NotifLogoIcon
+	if type(name) == "string" and name ~= "" and Library.ApplyIcon(img, name) then
+		local s = Library.NotifLogoIconSize or 26
+		img.Size = UDim2.fromOffset(s, s)
+		img.ImageColor3 = tint or T.Text
+		return true
+	end
+	img.Image = Library.NotifLogo or NOTIF_LOGO
+	img.ImageRectOffset = Vector2.new(0, 0)
+	img.ImageRectSize = Vector2.new(0, 0)
+	img.ImageColor3 = Color3.new(1, 1, 1)
+	img.Size = UDim2.fromOffset(Library.NotifLogoSize or NOTIF_LOGO_SIZE, Library.NotifLogoSize or NOTIF_LOGO_SIZE)
+	return false
+end
 local NOTIF_POS = { TopLeft = true, TopRight = true, TopCenter = true,
 	BottomLeft = true, BottomRight = true, BottomCenter = true, Custom = true }
 
@@ -2854,9 +2872,9 @@ function Library:StartNotifPlacement()
 	tween(sc, { Scale = 1 }, 0.5, BACK)
 	local ico = new("Frame", { Position = UDim2.fromOffset(14, 13), Size = UDim2.fromOffset(28, 28),
 		BackgroundTransparency = 1, BorderSizePixel = 0 }, card)
-	new("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	applyNotifLogo(new("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(Library.NotifLogoSize or NOTIF_LOGO_SIZE, Library.NotifLogoSize or NOTIF_LOGO_SIZE),
-		BackgroundTransparency = 1, BorderSizePixel = 0, Image = Library.NotifLogo or NOTIF_LOGO, ScaleType = Enum.ScaleType.Fit }, ico)
+		BackgroundTransparency = 1, BorderSizePixel = 0, Image = Library.NotifLogo or NOTIF_LOGO, ScaleType = Enum.ScaleType.Fit }, ico), T.Accent)
 	label(card, "Notification test", 14, { Font = F_BOLD, Position = UDim2.fromOffset(56, 13), Size = UDim2.new(1, -72, 0, 18) })
 	label(card, "Les notifications apparaîtront ici.", 12, { Position = UDim2.fromOffset(56, 33), Size = UDim2.new(1, -72, 0, 16),
 		TextColor3 = T.ElementAccent })
@@ -3702,7 +3720,7 @@ function Library:Notify(o)
 		ZIndex = 6 }, card)
 
 	-- pastille d'icône (+ onde, + spinner)
-	local icoHold = new("Frame", { Position = UDim2.new(0, 18, 0, 16), Size = UDim2.new(0, 36, 0, 36),
+	local icoHold = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 18, 0.5, 0), Size = UDim2.new(0, 36, 0, 36),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, card)
 	local pulse = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 1, BorderSizePixel = 0 }, icoHold)
@@ -3873,12 +3891,14 @@ function Library:Notify(o)
 		icoText.Visible = false              -- plus de lettre : le logo prend la place
 		if o.Icon and o.Icon ~= "" then   -- image perso (ex. avatar d'un joueur) : petit rond à la place du logo
 			icoImg.Image = tostring(o.Icon)
+			icoImg.ImageRectOffset = Vector2.new(0, 0)
+			icoImg.ImageRectSize = Vector2.new(0, 0)
+			icoImg.ImageColor3 = Color3.new(1, 1, 1)
 			icoImg.Size = UDim2.fromOffset(40, 40)
 			icoImg.ScaleType = Enum.ScaleType.Crop
 			icoImgCorner.CornerRadius = UDim.new(1, 0)
 		else
-			icoImg.Image = Library.NotifLogo or NOTIF_LOGO
-			icoImg.Size = UDim2.fromOffset(Library.NotifLogoSize or NOTIF_LOGO_SIZE, Library.NotifLogoSize or NOTIF_LOGO_SIZE)
+			applyNotifLogo(icoImg, ac)   -- icône Lucide « galaxy » teintée de la couleur du type
 			icoImg.ScaleType = Enum.ScaleType.Fit
 			icoImgCorner.CornerRadius = UDim.new(0, 0)
 		end
@@ -3915,7 +3935,7 @@ function Library:Notify(o)
 				task.wait(0.2)
 				for _, dx in ipairs({ -4, 4, -3, 3, -2, 2, 0 }) do
 					if dead then return end
-					tween(icoHold, { Position = UDim2.new(0, 18 + dx, 0, 16) }, 0.05, LINEAR)
+					tween(icoHold, { Position = UDim2.new(0, 18 + dx, 0.5, 0) }, 0.05, LINEAR)
 					task.wait(0.05)
 				end
 			end)
