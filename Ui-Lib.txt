@@ -2702,12 +2702,12 @@ local NOTIF_ICON = { Info = "i", Success = "+", Warning = "!", Error = "x", Load
 local NOTIF_LOGO = "rbxassetid://5436396975"   -- logo affiché à la place de la pastille blanche (Library.NotifLogo pour le changer)
 local NOTIF_LOGO_SIZE = 46                      -- taille du logo en pixels (Library.NotifLogoSize pour changer ; ~44 max avant d'être rogné)
 -- Logo des notifications = icône Lucide « galaxy » (Library.NotifLogoIcon = "autre-nom" pour changer, "" pour revenir à NOTIF_LOGO).
--- Taille : Library.NotifLogoIconSize (58 % de la pastille par défaut). Si Lucide n'est pas disponible, on retombe sur NOTIF_LOGO.
+-- Taille : Library.NotifLogoIconSize (30 par défaut, dans la pastille). Si Lucide n'est pas disponible, on retombe sur NOTIF_LOGO.
 Library.NotifLogoIcon = Library.NotifLogoIcon or "galaxy"
 local function applyNotifLogo(img, tint)
 	local name = Library.NotifLogoIcon
 	if type(name) == "string" and name ~= "" and Library.ApplyIcon(img, name) then
-		local s = Library.NotifLogoIconSize or math.floor((Library.NotifBadgeSize or 52) * 0.58)
+		local s = Library.NotifLogoIconSize or 30
 		img.Size = UDim2.fromOffset(s, s)
 		img.ImageColor3 = tint or T.Text
 		return true
@@ -2945,10 +2945,6 @@ end
 function Library:SetNotifWidth(w)
 	Library.NotifWidth = math.clamp(tonumber(w) or 300, 220, 460)
 	applyNotifPos()
-end
-
-function Library:SetNotifBadgeSize(px)
-	Library.NotifBadgeSize = math.clamp(tonumber(px) or 52, 40, 220)
 end
 
 function Library:SetNotifMuted(v) Library.NotifMuted = v and true or false end
@@ -3699,13 +3695,11 @@ function Library:Notify(o)
 	local sheenGrad = new("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.93), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 
-	local BS = math.floor(Library.NotifBadgeSize or 52)   -- taille de la pastille du logo (Library:SetNotifBadgeSize)
 	local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, BackgroundTransparency = 1,
 		ZIndex = 6 }, card)
 	new("UIPadding", { PaddingTop = UDim.new(0, 16), PaddingBottom = UDim.new(0, 22),
-		PaddingLeft = UDim.new(0, BS + 32), PaddingRight = UDim.new(0, 18) }, inner)
-	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = BYORDER, VerticalAlignment = Enum.VerticalAlignment.Center }, inner)
-	new("UISizeConstraint", { MinSize = Vector2.new(0, BS + 8) }, inner)   -- hauteur mini : la pastille de 104 px doit tenir, texte centré
+		PaddingLeft = UDim.new(0, 84), PaddingRight = UDim.new(0, 18) }, inner)
+	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = BYORDER }, inner)
 	local CT = 0.2   -- transparence finale du texte secondaire (blanc légèrement adouci, pas de gris terne)
 	local titleL = label(inner, o.Title or "Notification", 16, { Font = F_BOLD, Size = UDim2.new(1, -40, 0, 22),
 		LayoutOrder = 1, TextTransparency = 1, ZIndex = 6 })
@@ -3726,10 +3720,10 @@ function Library:Notify(o)
 		ZIndex = 6 }, card)
 
 	-- pastille d'icône (+ onde, + spinner)
-	local icoHold = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 18, 0.5, 0), Size = UDim2.new(0, BS, 0, BS),
+	local icoHold = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 18, 0.5, 0), Size = UDim2.new(0, 52, 0, 52),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, card)
 	local pulse = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(BS, BS), BackgroundTransparency = 1, BorderSizePixel = 0 }, icoHold)
+		Size = UDim2.fromOffset(52, 52), BackgroundTransparency = 1, BorderSizePixel = 0 }, icoHold)
 	new("UICorner", { CornerRadius = UDim.new(1, 0) }, pulse)
 	local pulseSt = new("UIStroke", { Color = T.Accent, Thickness = 2, Transparency = 1 }, pulse)
 	local ico = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
@@ -3901,7 +3895,7 @@ function Library:Notify(o)
 			icoImg.ImageRectOffset = Vector2.new(0, 0)
 			icoImg.ImageRectSize = Vector2.new(0, 0)
 			icoImg.ImageColor3 = Color3.new(1, 1, 1)
-			icoImg.Size = UDim2.fromOffset(math.floor(BS * 0.77), math.floor(BS * 0.77))
+			icoImg.Size = UDim2.fromOffset(40, 40)
 			icoImg.ScaleType = Enum.ScaleType.Crop
 			icoImgCorner.CornerRadius = UDim.new(1, 0)
 		else
@@ -3934,9 +3928,9 @@ function Library:Notify(o)
 		ico.Rotation = (kind == "Success") and -90 or 0
 		tween(icoScale, { Scale = 1 }, 0.5, BACK)
 		if kind == "Success" then tween(ico, { Rotation = 0 }, 0.5) end
-		pulse.Size = UDim2.fromOffset(BS, BS)
+		pulse.Size = UDim2.fromOffset(52, 52)
 		pulseSt.Transparency = 0.15
-		tween(pulse, { Size = UDim2.fromOffset(math.floor(BS * 1.75), math.floor(BS * 1.75)) }, 0.75)
+		tween(pulse, { Size = UDim2.fromOffset(92, 92) }, 0.75)
 		tween(pulseSt, { Transparency = 1 }, 0.75)
 		if not Library.Animations then return end
 		if kind == "Error" then
@@ -4351,9 +4345,9 @@ function Library:Notify(o)
 			task.delay(dur / math.max(Library.AnimSpeed or 1, 0.05), function()
 				if dead or not entryCleanup then return end
 				entryCleanup()
-				pulse.Size = UDim2.fromOffset(BS, BS)
+				pulse.Size = UDim2.fromOffset(52, 52)
 				pulseSt.Transparency = 0.15
-				tween(pulse, { Size = UDim2.fromOffset(math.floor(BS * 1.75), math.floor(BS * 1.75)) }, 0.75)
+				tween(pulse, { Size = UDim2.fromOffset(92, 92) }, 0.75)
 				tween(pulseSt, { Transparency = 1 }, 0.75)
 				shinePlay()
 				applyMode()
@@ -19362,6 +19356,10 @@ end
 --     Note : Library.Flags[flag] et Library.Items[flag] manipulent les NOMS (nécessaire pour les configs) ; l'élément renvoyé
 --     par CreatePlayerPicker, lui, manipule des Player.
 --
+--   CreatePlayerBook({ Name = "Joueurs gardés", File = "Dossier/joueurs.json", Callback = function(liste) end })
+--     Tabbox à deux pages : « In Game » (joueurs du serveur, un clic = ajout) et « Saved » (tous les joueurs gardés, boutons Remove Selected / Clear All).
+--     File : JSON créé tout seul et relu au lancement. bk.Get() · GetIds() · GetNames() · Has(x) · Add(x) · Remove(x) · Clear() · Refresh() · Count() · Save() · OnChanged(fn)
+--
 --   item:OnChanged(fn)   (tous les éléments : bouton, toggle, curseur, liste, champ, touche...)
 --     Ajoute un écouteur sans toucher au Callback d'origine : plusieurs scripts peuvent écouter le même élément.
 --     Renvoie un handle : h:Disconnect() · h.Connected. item.ClearChanged() retire tous les écouteurs ajoutés.
@@ -19622,6 +19620,298 @@ do
 		pk.Close = function() dd.Close() end
 		pk.Instance = frame
 		return pk
+	end
+
+	-- ---- 1b) CARNET DE JOUEURS : Tabbox « en jeu » + « enregistrés », sauvegardé dans un fichier --------------------------
+	--   [PATCH player-book] Block:CreatePlayerBook({ Name = "Joueurs gardés", File = "MonDossier/joueurs.json", Callback = function(liste) end })
+	--     Une Tabbox à deux pages :
+	--       page 1 (« In Game »)  : les joueurs du serveur ; un clic sur une ligne l'ajoute à la page 2.
+	--       page 2 (« Saved »)    : tous les joueurs gardés (pseudo, pseudo affiché, en jeu / hors ligne) + boutons « Remove Selected » / « Clear All ».
+	--     File : fichier JSON créé tout seul (dossier compris) et relu au lancement. Sans File (ou sans writefile) la liste n'est pas conservée.
+	--     Options : Tabs = { "In Game", "Saved" } · Icons = { "users", "bookmark" } · MaxRows = 6 · Notify = false (pas de notification à l'ajout) ·
+	--               IncludeLocal = true (se montrer soi-même) · Callback(liste) appelé à chaque ajout / retrait (liste d'entrées).
+	--     Une entrée = { UserId, Name, Display, Added }. Le UserId sert d'identité : un changement de pseudo ne perd personne.
+	--     Méthodes : bk.Get() · bk.GetIds() · bk.GetNames() · bk.Has(Player | UserId | nom) · bk.Add(Player | nom en jeu) · bk.Remove(Player | UserId | nom)
+	--                bk.Clear() · bk.Refresh() · bk.Count() · bk.Save() · bk.OnChanged(fn)
+	--     Coût : rien ne tourne en continu. Les tableaux ne sont reconstruits qu'à l'arrivée / au départ d'un joueur, et seulement quand le bloc est visible.
+	function Block:CreatePlayerBook(o)
+		o = type(o) == "table" and o or {}
+		local file = (type(o.File) == "string" and o.File ~= "") and o.File or nil
+		local emitCb = o.Callback
+		local announce = o.Notify ~= false
+		local includeLocal = o.IncludeLocal == true
+		local maxRows = tonumber(o.MaxRows) or 6
+		local tabNames = type(o.Tabs) == "table" and o.Tabs or {}
+		local iconNames = type(o.Icons) == "table" and o.Icons or {}
+		local nameA, nameB = tostring(tabNames[1] or "In Game"), tostring(tabNames[2] or "Saved")
+
+		local entries, byId = {}, {}   -- entrées enregistrées (ordre d'ajout) · index par UserId
+		local leaving = setmetatable({}, { __mode = "k" })
+		local bk = {}
+		local tb, liveT, savedT, tbFrame
+		local dirty, pend, waiting = false, false, false
+
+		-- ---- fichier -----------------------------------------------------------------------------------------------
+		local function ensureFolder()
+			local dir = file and string.match(file, "^(.*)/[^/]+$")
+			if not dir or not makefolder then return end
+			local acc = ""
+			for seg in string.gmatch(dir, "[^/]+") do
+				acc = acc == "" and seg or (acc .. "/" .. seg)
+				pcall(function()
+					if not (isfolder and isfolder(acc)) then makefolder(acc) end
+				end)
+			end
+		end
+		local function saveFile()
+			if not (file and writefile) then return false end
+			ensureFolder()
+			local out = {}
+			for _, e in ipairs(entries) do
+				out[#out + 1] = { UserId = e.UserId, Name = e.Name, Display = e.Display, Added = e.Added }
+			end
+			return (pcall(function() writefile(file, HttpService:JSONEncode({ Version = 1, Players = out })) end))
+		end
+		local function loadFile()
+			if not (file and readfile and isfile) then return end
+			pcall(function()
+				if not isfile(file) then return end
+				local data = HttpService:JSONDecode(readfile(file))
+				local arr = type(data) == "table" and (data.Players or data) or {}
+				for _, e in ipairs(arr) do
+					local id = type(e) == "table" and tonumber(e.UserId)
+					if id and not byId[id] then
+						local ne = { UserId = id, Name = tostring(e.Name or id), Display = tostring(e.Display or e.Name or id), Added = tonumber(e.Added) or 0 }
+						entries[#entries + 1] = ne
+						byId[id] = ne
+					end
+				end
+			end)
+		end
+
+		-- ---- identification d'un joueur (Player, UserId, nom ou entrée) ---------------------------------------------
+		local function resolve(x)
+			if typeof(x) == "Instance" and x:IsA("Player") then return x.UserId, x.Name, x.DisplayName end
+			if type(x) == "table" then
+				local id = tonumber(x.UserId or x.Id)
+				if id then
+					local p = Players:GetPlayerByUserId(id)
+					return id, tostring(x.Name or (p and p.Name) or id), tostring(x.Display or x.DisplayName or (p and p.DisplayName) or x.Name or id)
+				end
+				return nil
+			end
+			if type(x) == "number" then
+				local p = Players:GetPlayerByUserId(x)
+				if p then return p.UserId, p.Name, p.DisplayName end
+				local e = byId[x]
+				if e then return e.UserId, e.Name, e.Display end
+				return nil
+			end
+			if type(x) == "string" then
+				local low = string.lower(x)
+				for _, p in ipairs(Players:GetPlayers()) do
+					if string.lower(p.Name) == low or string.lower(p.DisplayName) == low then return p.UserId, p.Name, p.DisplayName end
+				end
+				for _, e in ipairs(entries) do
+					if string.lower(e.Name) == low or string.lower(e.Display) == low then return e.UserId, e.Name, e.Display end
+				end
+			end
+			return nil
+		end
+
+		local function online(id)
+			local p = Players:GetPlayerByUserId(id)
+			return p ~= nil and not leaving[p]
+		end
+
+		-- ---- tableaux ----------------------------------------------------------------------------------------------
+		local function liveRows()
+			local rows = {}
+			for _, p in ipairs(Players:GetPlayers()) do
+				if not leaving[p] and (includeLocal or p ~= LP) then
+					rows[#rows + 1] = { p.Name, p.DisplayName, byId[p.UserId] and "Saved" or "Click to add", p.UserId }
+				end
+			end
+			table.sort(rows, function(a, b) return string.lower(a[1]) < string.lower(b[1]) end)
+			return rows
+		end
+		local function savedRows()
+			local rows = {}
+			for _, e in ipairs(entries) do
+				rows[#rows + 1] = { e.Name, e.Display, online(e.UserId) and "In game" or "Offline", e.UserId }
+			end
+			table.sort(rows, function(a, b) return string.lower(a[1]) < string.lower(b[1]) end)
+			return rows
+		end
+		local function renderTables()
+			dirty = false
+			-- un joueur gardé a changé de pseudo : on met l'entrée à jour (l'identité reste le UserId)
+			local changed = false
+			for _, e in ipairs(entries) do
+				local p = Players:GetPlayerByUserId(e.UserId)
+				if p and not leaving[p] and (p.Name ~= e.Name or p.DisplayName ~= e.Display) then
+					e.Name, e.Display = p.Name, p.DisplayName
+					changed = true
+				end
+			end
+			if changed then saveFile() end
+			if liveT then pcall(liveT.Set, liveRows()) end
+			if savedT then pcall(savedT.Set, savedRows()) end
+		end
+
+		-- rafraîchissement paresseux : si le bloc est caché, on attend qu'il redevienne visible (aucune reconstruction pour rien)
+		local function shown()
+			local obj = tbFrame
+			if not (obj and obj.Parent) then return false end
+			while obj do
+				if obj:IsA("GuiObject") then
+					if not obj.Visible then return false end
+				elseif obj:IsA("ScreenGui") then
+					return obj.Enabled
+				end
+				obj = obj.Parent
+			end
+			return true
+		end
+		local function schedule()
+			dirty = true
+			if not (tbFrame and tbFrame.Parent) then return end
+			if shown() then
+				if pend then return end
+				pend = true
+				task.delay(0.3, function()
+					pend = false
+					if dirty then renderTables() end
+				end)
+			else
+				if waiting then return end
+				waiting = true
+				task.spawn(function()
+					while dirty and tbFrame and tbFrame.Parent do
+						task.wait(0.5)
+						if shown() then renderTables() break end
+					end
+					waiting = false
+				end)
+			end
+		end
+
+		local function say(text, kind)
+			if not announce then return end
+			pcall(function() Library:Notify({ Title = o.Name or "Players", Content = text, Type = kind or "Success", Duration = 2.5 }) end)
+		end
+		local function emit() fire(emitCb, bk.Get()) end
+
+		-- ---- API ---------------------------------------------------------------------------------------------------
+		bk.Get = function()
+			local out = {}
+			for i, e in ipairs(entries) do out[i] = { UserId = e.UserId, Name = e.Name, Display = e.Display, Added = e.Added } end
+			return out
+		end
+		bk.GetIds = function()
+			local out = {}
+			for i, e in ipairs(entries) do out[i] = e.UserId end
+			return out
+		end
+		bk.GetNames = function()
+			local out = {}
+			for i, e in ipairs(entries) do out[i] = e.Name end
+			return out
+		end
+		bk.Count = function() return #entries end
+		bk.Has = function(...)
+			local id = resolve((unself(bk, ...)))
+			return id ~= nil and byId[id] ~= nil
+		end
+		bk.Add = function(...)
+			local id, name, disp = resolve((unself(bk, ...)))
+			if not id then return false end
+			if id == LP.UserId and not includeLocal then return false end
+			if byId[id] then return false end
+			local e = { UserId = id, Name = name, Display = disp, Added = os.time() }
+			entries[#entries + 1] = e
+			byId[id] = e
+			saveFile()
+			renderTables()
+			emit()
+			say(name .. " added.", "Success")
+			return true
+		end
+		bk.Remove = function(...)
+			local id = resolve((unself(bk, ...)))
+			local e = id and byId[id]
+			if not e then return false end
+			table.remove(entries, table.find(entries, e))
+			byId[id] = nil
+			saveFile()
+			renderTables()
+			emit()
+			say(e.Name .. " removed.", "Info")
+			return true
+		end
+		bk.Clear = function()
+			if #entries == 0 then return end
+			entries, byId = {}, {}
+			saveFile()
+			renderTables()
+			emit()
+			say("List cleared.", "Info")
+		end
+		bk.Refresh = function() renderTables() end
+		bk.Save = function() return saveFile() end
+
+		-- ---- interface ---------------------------------------------------------------------------------------------
+		tb = self:CreateTabbox({
+			Tabs = { { Name = nameA, Icon = iconNames[1] or "users" }, { Name = nameB, Icon = iconNames[2] or "bookmark" } },
+			Callback = function() if dirty then schedule() end end,
+		})
+		local pageA, pageB = tb[1], tb[2]
+		tbFrame = pageA and pageA.Frame
+
+		pageA:CreateLabel({ Text = "Click a player to save them in the “" .. nameB .. "” list." })
+		liveT = pageA:CreateTable({
+			Name = o.Name or "Players", Columns = { "Player", "Display", "State" }, Rows = {}, MaxRows = maxRows,
+			Callback = function(sel)
+				if not sel then return end
+				local id = tonumber(sel[4])
+				local p = id and Players:GetPlayerByUserId(id)
+				if p then bk.Add(p) end
+				pcall(liveT.Set, liveRows())   -- enlève la surbrillance de la ligne cliquée
+			end,
+		})
+
+		savedT = pageB:CreateTable({
+			Name = o.Name or "Players", Columns = { "Player", "Display", "Status" }, Rows = {}, MaxRows = maxRows,
+		})
+		local buttons = {
+			{ Name = "Remove Selected", Icon = "user-minus", Callback = function()
+				local sel = savedT.GetSelected()
+				if sel then bk.Remove(sel[4]) else say("Select a player in the list first.", "Info") end
+			end },
+			{ Name = "Clear All", Icon = "trash-2", Confirm = true, ConfirmText = "Are you sure?", Callback = function() bk.Clear() end },
+		}
+		if pageB.CreateButtonRow then
+			pageB:CreateButtonRow(buttons)
+		else
+			for _, b in ipairs(buttons) do pageB:CreateButton(b) end
+		end
+
+		bk.Instance = tbFrame
+		bk.Tabbox = tb
+
+		-- ---- départ : fichier relu (ou créé), puis écoute des arrivées / départs -----------------------------------------
+		loadFile()
+		if file and writefile and isfile then
+			local okExists, exists = pcall(isfile, file)
+			if okExists and not exists then saveFile() end   -- le fichier est créé tout seul dès la première ouverture
+		end
+		renderTables()
+		track(Players.PlayerAdded:Connect(function() schedule() end))
+		track(Players.PlayerRemoving:Connect(function(p)
+			leaving[p] = true
+			schedule()
+		end))
+		return bk
 	end
 
 	-- ---- 2) ONCHANGED MULTIPLE : enveloppe toutes les méthodes Block:Create* ---------------------------------------------
