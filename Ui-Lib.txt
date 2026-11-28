@@ -1,3 +1,4 @@
+-- [PATCH tabbox-clip] CreateTabbox : les contours (UIStroke) des lignes ne sont plus rognés pendant l'animation de hauteur / de changement de page (le clip est sur un cadre plus grand de 4 px, la zone des pages ne clippe plus). Non testé en jeu.
 -- [PATCH picker-lazy] CreatePlayerPicker : un sélecteur de joueurs CACHÉ n'est plus reconstruit à chaque arrivée / départ (freeze ~1 s avec beaucoup de sélecteurs) ; il est rafraîchi quand il redevient visible. Non testé en jeu.
 -- [PATCH perf3] consoles par lots · pollers allégés · fond animé / trou noir / contour / reflets CONSERVÉS (gatés) · petits effets de saisie sécurisés · registres purgés · Ctrl+T « trou noir » et scènes 3D retirés.
 -- [PATCH perf] CornerObjects purgé automatiquement · graphiques allégés (COLS 120->40, 60->30 Hz).
@@ -20372,6 +20373,15 @@ do
 		-- zone des pages : sa hauteur suit la page affichée avec un ressort (les blocs en dessous descendent / remontent en douceur)
 		local holder = new("Frame", { Name = "TabboxPages", Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1,
 			BorderSizePixel = 0, LayoutOrder = 2, ClipsDescendants = false }, box)
+		-- [PATCH tabbox-clip] AVANT : pendant l'animation de hauteur / de page, `holder` passait en ClipsDescendants = true : le clip rognait les contours (UIStroke)
+		-- des lignes collées aux bords (gauche / droite / haut), et ils ne réapparaissaient qu'à la fin (0,7 s plus tard). MAINTENANT : `holder` ne fait plus que
+		-- donner la hauteur (ressort) ; le clip est sur `clipF`, plus grand que lui de CLIP_PAD px de chaque côté, et `pageRoot` ramène les pages exactement
+		-- dans `holder` : le rognage vertical de l'animation est gardé, mais les contours restent entiers.
+		local CLIP_PAD = 4
+		local clipF = new("Frame", { Name = "TabboxClip", Position = UDim2.fromOffset(-CLIP_PAD, -CLIP_PAD),
+			Size = UDim2.new(1, CLIP_PAD * 2, 1, CLIP_PAD * 2), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = false }, holder)
+		local pageRoot = new("Frame", { Name = "TabboxPageRoot", Position = UDim2.fromOffset(CLIP_PAD, CLIP_PAD),
+			Size = UDim2.new(1, -CLIP_PAD * 2, 1, -CLIP_PAD * 2), BackgroundTransparency = 1, BorderSizePixel = 0 }, clipF)
 
 		local btns, pages, subs, layouts = {}, {}, {}, {}
 		local cur = 0
@@ -20433,12 +20443,12 @@ do
 			if h == holderH then return end
 			holderH = h
 			if animate and Library.Animations ~= false and os.clock() - born > 0.5 and holder.AbsoluteSize.X > 0 then
-				holder.ClipsDescendants = true
+				clipF.ClipsDescendants = true
 				Library._spring(holder, { Size = UDim2.new(1, 0, 0, h) }, "smooth")
 				clipTok += 1
 				local my = clipTok
 				task.delay(0.7, function()   -- fin du mouvement : on rend le clip (les contours des lignes ne sont plus rognés)
-					if clipTok == my then holder.ClipsDescendants = false end
+					if clipTok == my then clipF.ClipsDescendants = false end
 				end)
 			else
 				Library._springStop(holder, "Size")
@@ -20464,7 +20474,7 @@ do
 			end
 			if animate then
 				Library._spring(pill, { Position = slot(i) }, "snappy")
-				holder.ClipsDescendants = true
+				clipF.ClipsDescendants = true
 				clipTok += 1
 				local my = clipTok
 				-- page entrante : arrive d'un côté, sur toute la largeur (si elle était encore en train de sortir, elle repart de là où elle est)
@@ -20488,7 +20498,7 @@ do
 					end
 				end)
 				task.delay(0.7, function()
-					if clipTok == my then holder.ClipsDescendants = false end
+					if clipTok == my then clipF.ClipsDescendants = false end
 				end)
 				task.defer(function() sync(true) end)   -- la mise en page de la nouvelle page est prête à l'image suivante
 			else
@@ -20524,7 +20534,7 @@ do
 			local pg = new("Frame", {
 				Name = "TabboxPage_" .. nm, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, BackgroundTransparency = 1,
 				BorderSizePixel = 0, Visible = false,
-			}, holder)
+			}, pageRoot)
 			local ly = new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = BYORDER }, pg)
 			layouts[i] = ly
 			-- le contenu de la page change (ShowIf, liste qui s'ouvre, texte qui passe à la ligne...) : la zone suit en douceur
