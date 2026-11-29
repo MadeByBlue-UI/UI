@@ -6043,6 +6043,28 @@ function Block:CreateButton(o)
 	return item
 end
 
+-- ============================================================================
+-- Block:CreateKeyAction : une ligne « nom + petite touche assignable » (comme l'onglet Keybinds de Resonance)
+--   blk:CreateKeyAction({ Name = "Mon action", Icon = "zap", Key = Enum.KeyCode.G (optionnel), Callback = function() ... end,
+--                         Flag = "kb.mon_action" (sauvegarde la touche), Tooltip = "...", Cooldown = 0 })
+--   • appuyer sur la touche OU cliquer sur la ligne = exécuter Callback
+--   • clic sur la puce (ou clic droit sur la ligne) = choisir la touche · Échap = annuler · Retour / Suppr = retirer la touche
+--   • la puce est toujours visible (« — » tant qu'aucune touche n'est choisie)
+--   • item:Press() · item:SetKey(Enum.KeyCode.X) · item:GetKey() (comme CreateButton, dont c'est une enveloppe)
+-- ============================================================================
+function Block:CreateKeyAction(o)
+	o = o or {}
+	local cfg = {}
+	for k, v in pairs(o) do cfg[k] = v end
+	cfg.Keybind = o.Key or o.Keybind or o.Default or true   -- true = puce visible sans touche par défaut
+	cfg.Default = nil
+	cfg.Key = nil
+	if cfg.Cooldown == nil then cfg.Cooldown = 0 end
+	if cfg.Favorite == nil then cfg.Favorite = false end
+	return self:CreateButton(cfg)
+end
+
+
 -- Noms de touches raccourcis (puces des toggles et HUD)
 local KEY_SHORT = { LeftShift = "LShift", RightShift = "RShift", LeftControl = "LCtrl", RightControl = "RCtrl",
 	LeftAlt = "LAlt", RightAlt = "RAlt", Return = "Enter", Backspace = "Back", Escape = "Esc",
