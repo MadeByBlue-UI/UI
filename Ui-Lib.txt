@@ -16053,15 +16053,35 @@ Library:_lazyMethod(Window, { "CreateSettingsTab" }, "Settings")
 					Name = "Hex...", Sub = "#RRGGBB", Tab = e.Tab, Block = e.Block,
 					Run = function()
 						local hex = typeof(cur) == "Color3" and cur:ToHex() or ""
-						pushView(textInputView(e, hex, "RRGGBB", function(txt)
-							local ok, c = pcall(Color3.fromHex, (string.gsub(txt, "#", "")))
-							if ok and typeof(c) == "Color3" then
-								pcall(function() it.Set(c) end)
-								flash(e.Name .. " : #" .. c:ToHex())
+						pushView(textInputView(e, hex, "RRGGBB ou RRGGBBAA", function(txt)
+							local c, a = Library._parseHex(txt)   -- accepte aussi #RRGGBBAA (opacité incluse)
+							if c then
+								pcall(function() it.Set(c, a) end)
+								flash(e.Name .. " : #" .. c:ToHex() .. (a and (" · " .. math.floor(a * 100 + 0.5) .. "%") or ""))
 							end
 						end))
 					end,
 				}
+				-- Opacité : 0 à 100 % (seulement si ce color picker a une barre d'opacité)
+				if it.GetAlpha and it.SetAlpha then
+					local okA, curA = pcall(it.GetAlpha)
+					curA = okA and tonumber(curA) or 1
+					out[#out + 1] = {
+						Name = "Opacité...", Sub = math.floor(curA * 100 + 0.5) .. "%", Tab = e.Tab, Block = e.Block,
+						Run = function()
+							pushView(textInputView(e, tostring(math.floor(curA * 100 + 0.5)), "0 - 100 (%)", function(txt)
+								local n = tonumber((string.gsub(tostring(txt), "[%%%s]", "")))
+								if n then
+									n = math.clamp(n, 0, 100)
+									pcall(function() it.SetAlpha(n / 100) end)
+									flash(e.Name .. " : opacité " .. math.floor(n + 0.5) .. "%")
+								else
+									flash("Format : 0 - 100")
+								end
+							end))
+						end,
+					}
+				end
 				return out
 			end,
 		}
