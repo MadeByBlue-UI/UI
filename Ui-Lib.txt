@@ -1,3 +1,6 @@
+-- [PATCH perf5] console : sauvegarde toutes les 10 s · surveillant ShowIf/HideIf à 2 s fenêtre cachée (réévalué à la réouverture).
+-- [PATCH lag] ResizeRate 60->30 (valeur documentée) · surveillant ShowIf/HideIf ralenti (0,5 s) quand la fenêtre est cachée. Non testé en jeu.
+-- [PATCH perf4] fond animé 30 Hz (15 pendant un geste) au lieu de 60 · graphiques et chrono 30 Hz · console réaffichée par lots sans tout recréer · PlayerPicker:Set à jour même caché. Non testé en jeu.
 -- [PATCH tabbox-clip] CreateTabbox : les contours (UIStroke) des lignes ne sont plus rognés pendant l'animation de hauteur / de changement de page (le clip est sur un cadre plus grand de 4 px, la zone des pages ne clippe plus). Non testé en jeu.
 -- [PATCH picker-lazy] CreatePlayerPicker : un sélecteur de joueurs CACHÉ n'est plus reconstruit à chaque arrivée / départ (freeze ~1 s avec beaucoup de sélecteurs) ; il est rafraîchi quand il redevient visible. Non testé en jeu.
 -- [PATCH perf3] consoles par lots · pollers allégés · fond animé / trou noir / contour / reflets CONSERVÉS (gatés) · petits effets de saisie sécurisés · registres purgés · Ctrl+T « trou noir » et scènes 3D retirés.
@@ -136,8 +139,8 @@ local Library = {
 	Breathing         = false,      -- le contour « respire »
 	Ripple            = false,      -- onde au clic
 	SpinSpeed         = 1,
-	BgRate            = 60,        -- cadence du fond animé (Hz) ; Library:SetPerformanceMode(...) la règle
-	BgRateBusy        = 60,        -- cadence pendant un geste (glisser, redimensionner...)
+	BgRate            = 30,        -- cadence du fond animé (Hz) ; Library:SetPerformanceMode(...) la règle
+	BgRateBusy        = 15,        -- cadence pendant un geste (glisser, redimensionner...)
 	PerformanceMode   = "Performance",
 	HoleVisible       = false,
 	HolePos           = "Center",
@@ -12143,7 +12146,7 @@ function Block:CreateTimer(o)
 	-- rafraîchissement de l'affichage (dort tant que la ligne n'est pas visible)
 	track(Ticker.connect(function()
 		if running then render() end
-	end, { rate = 60, gate = f }))
+	end, { rate = 30, gate = f }))
 
 	render()
 	store()
@@ -12486,7 +12489,7 @@ do -- (portée réduite : limite de 200 locals)
 			dirty = true
 			if not flushing then
 				flushing = true
-				task.delay(2, flush)   -- écriture groupée : pas à chaque ligne
+				task.delay(10, flush)   -- [PATCH perf5] écriture groupée toutes les 10 s (avant 2 s : tout le JSON de la console réécrit sans arrêt)
 			end
 		end
 
@@ -12523,9 +12526,24 @@ do -- (portée réduite : limite de 200 locals)
 			table.clear(pend)
 			if atBottom then scrollBottom() else newPill.Visible = true end
 		end
+		-- [PATCH perf4] au réaffichage : on garde les labels existants et on crée seulement les manquants, 60 par passage (les plus récents d'abord)
+		local function catchUp()
+			local made = 0
+			stale = false
+			for i = #lines, 1, -1 do
+				local L = lines[i]
+				if not L._lbl and pass(L) then
+					if made >= 60 then stale = true break end   -- suite au prochain passage
+					L._lbl = mkLine(L)
+					made += 1
+				end
+			end
+			updateFooter()
+			if made > 0 then scrollBottom() end
+		end
 		staleH = track(Ticker.connect(function()
 			if not sf.Parent then staleH:Disconnect() return end
-			if stale and Library._guiShown(sf) then rebuild() end
+			if stale and Library._guiShown(sf) then catchUp() end
 		end, { rate = 5, gate = function()
 			local w = Library.Window
 			return stale and w ~= nil and w.Open ~= false
@@ -13680,7 +13698,7 @@ function Block:CreateGraph(o)
 
 	local conn = Ticker.connect(function(dt)
 		render(math.min(dt, 0.25))
-	end, { rate = 60, gate = plot })   -- 60 Hz (rétabli) · dort tant que le graphique n'est pas affiché
+	end, { rate = function() return Library.GraphRate or 30 end, gate = plot })   -- 30 Hz (Library.GraphRate = 60 pour l'ancien rendu) · dort tant que le graphique n'est pas affiché
 	track(conn)
 	plot.Destroying:Connect(function() pcall(function() conn:Disconnect() end) end)
 
@@ -19941,7 +19959,7 @@ function win:RefreshDecor() end
 		end
 		if sizeDirty then
 			local now = os.clock()
-			local rate = math.clamp(tonumber(Library.ResizeRate) or 60, 10, 240)
+			local rate = math.clamp(tonumber(Library.ResizeRate) or 30, 10, 240)   -- [PATCH lag] 60 -> 30 (valeur documentée) : moitié moins de mises en page pendant le redimensionnement
 			if not Library._resizing or now - applyT >= 1 / rate then
 				applyT = now
 				sizeDirty = false
@@ -20493,6 +20511,7 @@ do
 		pk.GetNames = function() return dd.Get() end
 		pk.Set = function(...)
 			local v = unself(pk, ...)
+			if dirty then dirty = false refresh() end   -- [PATCH perf4] sélecteur caché pas encore rafraîchi : liste mise à jour avant de choisir
 			local names = {}
 			if type(v) == "table" then
 				for _, x in ipairs(v) do names[#names + 1] = nameOf(x) end
@@ -21955,9 +21974,15 @@ do
 	local function ensureWatcher()
 		if conn and conn.Connected then return end
 		acc = 0
+		local wasOpen = true
 		conn = track(RunService.Heartbeat:Connect(function(dt)
 			acc += dt
-			if acc < 0.1 then return end
+			local w = Library.Window
+			local isOpen = not (w and w.Open == false)
+			-- [PATCH perf5] fenêtre cachée : 2 s (avant 0,5 s) ; à la réouverture on réévalue tout de suite
+			if isOpen and not wasOpen then acc = 1 end
+			wasOpen = isOpen
+			if acc < (isOpen and 0.1 or 2) then return end
 			acc = 0
 			if #list > 0 then evalAll(false) end
 		end))
@@ -24518,10 +24543,10 @@ end
 function Library:SetPerformanceMode(mode)
 	mode = tostring(mode or "Balanced")
 	local P = {
-		Quality     = { Breathing = true,  TitleShine = true,  HoleVisible = true,  rate = 60, busy = 60, anim = true },
-		Balanced    = { Breathing = false, TitleShine = true,  HoleVisible = true,  rate = 60, busy = 60, anim = true },
-		Performance = { Breathing = false, TitleShine = false, HoleVisible = false, rate = 60, busy = 60, anim = true, flat = true },
-		Ultra       = { Breathing = false, TitleShine = false, HoleVisible = false, rate = 60, busy = 60, anim = false, flat = true, bgOff = true },
+		Quality     = { Breathing = true,  TitleShine = true,  HoleVisible = true,  rate = 60, busy = 30, anim = true },
+		Balanced    = { Breathing = false, TitleShine = true,  HoleVisible = true,  rate = 30, busy = 15, anim = true },
+		Performance = { Breathing = false, TitleShine = false, HoleVisible = false, rate = 30, busy = 15, anim = true, flat = true },
+		Ultra       = { Breathing = false, TitleShine = false, HoleVisible = false, rate = 20, busy = 10, anim = false, flat = true, bgOff = true },
 	}
 	local p = P[mode]
 	if not p then return false end
