@@ -1,7 +1,7 @@
 -- [PATCH tabbox-clip] CreateTabbox : les contours (UIStroke) des lignes ne sont plus rognés pendant l'animation de hauteur / de changement de page (le clip est sur un cadre plus grand de 4 px, la zone des pages ne clippe plus). Non testé en jeu.
 -- [PATCH picker-lazy] CreatePlayerPicker : un sélecteur de joueurs CACHÉ n'est plus reconstruit à chaque arrivée / départ (freeze ~1 s avec beaucoup de sélecteurs) ; il est rafraîchi quand il redevient visible. Non testé en jeu.
 -- [PATCH perf3] consoles par lots · pollers allégés · fond animé / trou noir / contour / reflets CONSERVÉS (gatés) · petits effets de saisie sécurisés · registres purgés · Ctrl+T « trou noir » et scènes 3D retirés.
--- [PATCH perf] CornerObjects purgé automatiquement · graphiques allégés (COLS 120->40, 60->30 Hz).
+-- [PATCH perf] CornerObjects purgé automatiquement · graphiques : COLS (120) et cadence (60 Hz) rétablis comme avant.
 --[[
 	Ui-Lib Simple — V9.37 « léger »  (noir & blanc)
 	Même API qu'avant pour les blocs / éléments (CreateToggle, CreateSlider, CreateDropdown, CreateKeybind, CreateColorPicker...).
@@ -13489,7 +13489,7 @@ function Block:CreateGraph(o)
 	local samples = math.clamp(math.floor(tonumber(o.Samples) or 90), 20, 240)
 	local h = math.clamp(tonumber(o.Height) or 64, 36, 200)
 	local unit = o.Unit and tostring(o.Unit) or ""
-	local COLS = 40           -- [PATCH perf] 120 -> 40 : points de la courbe (la courbe est lissée entre les mesures)
+	local COLS = 120          -- points de la courbe (rétabli à 120)
 	local PADX, PADY = 7, 4   -- marges intérieures (la pointe de la courbe reste entièrement visible)
 	local f = makeRow(self, h + 34, o.Name)
 	label(f, o.Name or "Graphique", 12, { Position = UDim2.new(0, 12, 0, 4), Size = UDim2.new(0, 64, 0, 18), Font = F_BOLD })
