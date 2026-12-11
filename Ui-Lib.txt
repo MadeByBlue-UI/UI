@@ -4853,6 +4853,10 @@ function Library:LoadSettings()
 		Library._lastTab = data["ui.lasttab"]               -- dernier onglet utilisé (restauré à la création de l'onglet)
 		Library.Flags["ui.lasttab"] = data["ui.lasttab"]
 	end
+	if type(data["ui.lastsubs"]) == "table" then   -- [PATCH remember-subtab] dernier sous-onglet de chaque onglet
+		Library._lastSubs = data["ui.lastsubs"]
+		Library.Flags["ui.lastsubs"] = data["ui.lastsubs"]
+	end
 	local sub = {}
 	for k, v in pairs(data) do
 		if type(k) == "string" and string.sub(k, 1, 3) == "ui." then sub[k] = v end
@@ -5704,6 +5708,34 @@ end
 
 function Block:SetCollapsed(c)
 	if self._collapse then self._collapse(c and true or false) end
+end
+
+-- [PATCH block-destroy] Block:Destroy() : retire VRAIMENT un bloc créé dynamiquement (ex. blocs « Per Player » de l'Auto Clicker).
+-- Avant, il n'y avait aucun moyen de supprimer un bloc une fois créé. Remet d'abord en place un bloc détaché en mini-fenêtre,
+-- l'enlève de la liste de son onglet, détruit son cadre et oublie son état replié.
+function Block:Destroy()
+	if self._destroyed then return end
+	self._destroyed = true
+	if self._float and Library.AttachBlock then pcall(Library.AttachBlock, Library, self) end
+	local tab = self.Tab
+	if tab and tab.Blocks then
+		for i, b in ipairs(tab.Blocks) do
+			if b == self then table.remove(tab.Blocks, i) break end
+		end
+		if tab.DefaultBlock == self then tab.DefaultBlock = nil end
+	end
+	local fk = "__block:" .. tostring(tab and tab.Name or "Tab") .. "/" .. tostring(self.Name or "Block")
+	Library.Flags[fk] = nil
+	Library.Items[fk] = nil
+	if self.Frame then pcall(function() self.Frame:Destroy() end) end
+	self.Frame, self.Body, self.Entries = nil, nil, {}
+	if tab and tab._reapplyLayout then pcall(tab._reapplyLayout, tab) end
+end
+
+-- [PATCH block-destroy] Block:SetVisible(v) : cache / réaffiche un bloc sans le détruire (la recherche respecte ce choix).
+function Block:SetVisible(v)
+	self._userHidden = (v == false) or nil
+	if self.Frame then self.Frame.Visible = not self._userHidden and not self.RuleHidden end
 end
 
 function Block:CreateSection(text)
@@ -7817,6 +7849,31 @@ function Block:CreateDropdown(o)
 	new("UICorner", { CornerRadius = UDim.new(1, 0) }, search)   -- pilule : totalement arrondie
 	new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, search)
 	Library._attachTextFade(search)
+
+	-- [PATCH multi-select-buttons] Listes MULTI-CHOIX : deux petits boutons à icône à droite de la barre de recherche
+	--   « tout sélectionner » (check-check) et « tout désélectionner » (x). Ils ne touchent que les lignes VISIBLES : avec une
+	--   recherche en cours, seuls les résultats filtrés sont cochés / décochés. Option : SelectButtons = false pour les retirer.
+	local SB_W, SB_GAP = 24, 4
+	local function mkSelBtn(iconName, glyph, slot)
+		local b = new("TextButton", {
+			Name = "SelBtn_" .. iconName, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6 - (slot - 1) * (SB_W + SB_GAP), 0, 6),
+			Size = UDim2.fromOffset(SB_W, 24), BackgroundColor3 = T.Off, BackgroundTransparency = 0.45, Text = "",
+			TextColor3 = T.Text, TextSize = 12, Font = F_MED, AutoButtonColor = false, Visible = false, BorderSizePixel = 0,
+		}, panel)
+		new("UICorner", { CornerRadius = UDim.new(1, 0) }, b)
+		local ic = new("ImageLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.fromOffset(14, 14), ImageColor3 = T.Text, ScaleType = Enum.ScaleType.Fit, Active = false, BorderSizePixel = 0 }, b)
+		if not Library.ApplyIcon(ic, iconName) then ic:Destroy() b.Text = glyph end   -- pas d'icône Lucide dispo : glyphe texte
+		b.MouseEnter:Connect(function() tween(b, { BackgroundTransparency = 0.2 }, 0.15) end)
+		b.MouseLeave:Connect(function() tween(b, { BackgroundTransparency = 0.45 }, 0.2) end)
+		return b
+	end
+	local selAllBtn, selNoneBtn
+	if multi and o.SelectButtons ~= false then
+		selAllBtn = mkSelBtn("check-check", "✓", 2)
+		selNoneBtn = mkSelBtn("x", "✕", 1)
+	end
+
 	local list = new("ScrollingFrame", {
 		Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(1, 0, 0, 100), BackgroundTransparency = 1,
 		BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = T.Accent, ScrollBarImageTransparency = 0.5,
@@ -7843,7 +7900,8 @@ function Block:CreateDropdown(o)
 			local m = getMulti()
 			if #m == 0 then return "Choisir..." end
 			if #m <= 2 then return table.concat(m, ", ") end
-			return #m .. " sélectionnés"
+			if o.Counter == false then return #m .. " sélectionnés" end
+			return #m .. "/" .. #items   -- [PATCH multi-counter] compteur « 3/12 » dans l'en-tête (Counter = false : ancien texte « 3 sélectionnés »)
 		end
 		return selected or "Choisir..."
 	end
@@ -7991,7 +8049,12 @@ function Block:CreateDropdown(o)
 		firstLayout = false
 		local showSearch = (o.Search == true) or (o.Search ~= false and #items >= 7)
 		search.Visible = showSearch
-		local sh = showSearch and 36 or 0
+		local showBtns = selAllBtn ~= nil and #items >= 2   -- [PATCH multi-select-buttons]
+		if selAllBtn then
+			selAllBtn.Visible, selNoneBtn.Visible = showBtns, showBtns
+			search.Size = showBtns and UDim2.new(1, -12 - 2 * (SB_W + SB_GAP), 0, 24) or UDim2.new(1, -12, 0, 24)
+		end
+		local sh = (showSearch or showBtns) and 36 or 0
 		local lh = math.clamp(math.max(totalH, 26) + 8, 34, 150)
 		list.Position = UDim2.new(0, 0, 0, sh)
 		tween(list, { Size = UDim2.new(1, 0, 0, lh) }, 0.28)
@@ -8399,7 +8462,25 @@ function Block:CreateDropdown(o)
 	end)
 	head.MouseButton1Click:Connect(function() uiSnd(isOpen and "close" or "open") setOpen(not isOpen) end)
 
+	-- [PATCH multi-select-buttons] coche / décoche toutes les lignes VISIBLES (filtrées par la recherche), un seul Callback à la fin
+	local function bulkSelect(on, everything)
+		local changed = false
+		for _, t in ipairs(everything and items or visibleItems()) do
+			if (selSet[t] == true) ~= on then
+				selSet[t] = on or nil
+				changed = true
+			end
+		end
+		if changed then commit() end
+	end
+	if selAllBtn then
+		selAllBtn.MouseButton1Click:Connect(function() uiSnd("pick") bulkSelect(true) end)
+		selNoneBtn.MouseButton1Click:Connect(function() uiSnd("pick") bulkSelect(false) end)
+	end
+
 	local item = {}
+	item.SelectAll = function() if multi then bulkSelect(true, true) end end   -- utilisables aussi depuis le script (tout, filtre ignoré)
+	item.ClearAll = function() if multi then bulkSelect(false, true) end end
 	item.Set = function(...)
 		local v = unself(item, ...)
 		if multi then
@@ -11430,6 +11511,511 @@ function Block:CreateChips(o)
 	return item
 end
 
+-- ============================================================================================================================
+-- [PATCH removable-list] LISTE AVEC CROIX DE SUPPRESSION   ·   [PATCH preset-manager] PETIT BLOC DE PRESETS / POSITIONS
+-- ============================================================================================================================
+
+-- petit bouton carré à icône Lucide (glyphe texte de secours) ; danger = rougit au survol. Retourne le bouton.
+function Library._miniBtn(parent, iconName, glyph, w, danger)
+	local b = new("TextButton", { Size = UDim2.fromOffset(w or 24, 22), BackgroundColor3 = T.Off, BackgroundTransparency = 0.5,
+		Text = "", TextColor3 = T.Text, TextSize = 13, Font = F_BOLD, AutoButtonColor = false, BorderSizePixel = 0 }, parent)
+	corner(b, 6)
+	local ic = new("ImageLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.fromOffset(14, 14), ImageColor3 = T.Text, ScaleType = Enum.ScaleType.Fit, Active = false, BorderSizePixel = 0 }, b)
+	if not (iconName and Library.ApplyIcon(ic, iconName)) then ic:Destroy() b.Text = glyph or "" end
+	local hot = Color3.fromRGB(190, 60, 60)
+	b.MouseEnter:Connect(function()
+		if b:GetAttribute("Armed") then return end
+		tween(b, { BackgroundTransparency = 0.2, BackgroundColor3 = danger and hot or T.Off }, 0.15)
+	end)
+	b.MouseLeave:Connect(function()
+		if b:GetAttribute("Armed") then return end
+		tween(b, { BackgroundTransparency = 0.5, BackgroundColor3 = T.Off }, 0.2)
+	end)
+	return b
+end
+
+-- clic sur un bouton : avec confirmFirst, le 1er clic arme le bouton (rouge, 2,5 s), le 2e clic confirme
+function Library._armClick(b, onConfirm, confirmFirst)
+	local tok = 0
+	b.MouseButton1Click:Connect(function()
+		if confirmFirst and not b:GetAttribute("Armed") then
+			b:SetAttribute("Armed", true)
+			tok += 1
+			local my = tok
+			uiSnd("focus")
+			tween(b, { BackgroundColor3 = Color3.fromRGB(190, 60, 60), BackgroundTransparency = 0.05 }, 0.15)
+			task.delay(2.5, function()
+				if tok == my and b.Parent and b:GetAttribute("Armed") then
+					b:SetAttribute("Armed", false)
+					tween(b, { BackgroundColor3 = T.Off, BackgroundTransparency = 0.5 }, 0.2)
+				end
+			end)
+			return
+		end
+		tok += 1
+		b:SetAttribute("Armed", false)
+		uiSnd("click")
+		onConfirm()
+	end)
+end
+
+-- (dé)sérialisation JSON : Vector3 / Vector2 / CFrame / Color3 deviennent de petites tables et reviennent tels quels
+function Library._ser(v, depth)
+	depth = depth or 0
+	if depth > 8 then return nil end
+	local t = typeof(v)
+	if t == "Vector3" then return { __t = "V3", x = v.X, y = v.Y, z = v.Z }
+	elseif t == "Vector2" then return { __t = "V2", x = v.X, y = v.Y }
+	elseif t == "Color3" then return { __t = "C3", r = v.R, g = v.G, b = v.B }
+	elseif t == "CFrame" then return { __t = "CF", c = { v:GetComponents() } }
+	elseif t == "number" then
+		if v ~= v or v == math.huge or v == -math.huge then return 0 end
+		return v
+	elseif t == "string" or t == "boolean" then return v
+	elseif t == "table" then
+		local n = 0
+		for _ in pairs(v) do n += 1 end
+		local out = {}
+		if n == #v then
+			for i = 1, n do out[i] = Library._ser(v[i], depth + 1) end
+		else
+			for k, x in pairs(v) do out[tostring(k)] = Library._ser(x, depth + 1) end
+		end
+		return out
+	elseif t == "nil" then return nil end
+	return tostring(v)
+end
+
+function Library._deser(v)
+	if type(v) ~= "table" then return v end
+	local k = v.__t
+	if k == "V3" then return Vector3.new(v.x or 0, v.y or 0, v.z or 0)
+	elseif k == "V2" then return Vector2.new(v.x or 0, v.y or 0)
+	elseif k == "C3" then return Color3.new(v.r or 0, v.g or 0, v.b or 0)
+	elseif k == "CF" and type(v.c) == "table" and #v.c >= 12 then return CFrame.new(table.unpack(v.c, 1, 12)) end
+	local out = {}
+	for key, x in pairs(v) do out[key] = Library._deser(x) end
+	return out
+end
+
+-- LISTE AVEC CROIX DE SUPPRESSION : une ligne par élément, chaque ligne a sa petite croix.
+--   blk:CreateRemovableList({ Name = "Cibles", Items = { "Bob", "Alice" }, Empty = "Aucune cible", ConfirmRemove = false,
+--       OnRemove = function(nom, index) end,   -- appelé après chaque suppression par la croix
+--       OnClick  = function(nom) end,          -- clic sur le nom d'une ligne
+--       Callback = function(liste) end,        -- appelé à chaque changement (ajout / suppression)
+--       Flag = "cibles" })
+--   item.Add(nom) · item.Remove(nom) · item.Has(nom) · item.Clear() · item.SetItems(liste) · item.Get() (copie de la liste)
+--   ConfirmRemove = true : la 1re pression sur la croix l'arme (rouge), la 2e supprime.
+function Block:CreateRemovableList(o)
+	o = o or {}
+	local items = {}
+	for _, it in ipairs(o.Items or {}) do
+		local s = tostring(it)
+		if not table.find(items, s) then items[#items + 1] = s end
+	end
+	local title = o.Name or "Liste"
+	local f, st = makeRow(self, 40, title)
+	f.Size = UDim2.new(1, 0, 0, 0)
+	f.AutomaticSize = AY
+	new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, f)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, f)
+	hover(f, st)
+	local head = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18), Text = title, TextColor3 = T.Text, TextSize = 13,
+		Font = F_MED, TextXAlignment = LEFT, LayoutOrder = 0 }, f)
+	local emptyLbl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 20), Text = o.Empty or "Liste vide", TextColor3 = T.ElementAccent,
+		TextSize = 12, Font = F_REG, TextXAlignment = LEFT, LayoutOrder = 1 }, f)
+	local rows, seq = {}, 10
+
+	local item = {}
+	local function snapshot() return table.clone(items) end
+	local function changed()
+		head.Text = title .. (#items > 0 and ("  ·  " .. #items) or "")
+		emptyLbl.Visible = #items == 0
+		if o.Flag then Library.Flags[o.Flag] = snapshot() end
+		fire(o.Callback, snapshot())
+	end
+	local function removeRow(name, animate)
+		local r = rows[name]
+		rows[name] = nil
+		if not r then return end
+		if animate then
+			tween(r, { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1 }, 0.18)
+			task.delay(0.2, function() pcall(function() r:Destroy() end) end)
+		else
+			pcall(function() r:Destroy() end)
+		end
+	end
+	local function addRow(name)
+		seq += 1
+		local row = new("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = T.Off, BackgroundTransparency = 1, BorderSizePixel = 0,
+			ClipsDescendants = true, LayoutOrder = seq }, f)
+		corner(row, 6)
+		tween(row, { BackgroundTransparency = 0.55 }, 0.2)
+		local nb = new("TextButton", { Size = UDim2.new(1, -30, 1, 0), BackgroundTransparency = 1, Text = name, TextColor3 = T.Text, TextSize = 12,
+			Font = F_MED, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false }, row)
+		new("UIPadding", { PaddingLeft = UDim.new(0, 8) }, nb)
+		local x = Library._miniBtn(row, "x", "✕", 24, true)
+		x.AnchorPoint = Vector2.new(1, 0.5)
+		x.Position = UDim2.new(1, -3, 0.5, 0)
+		nb.MouseButton1Click:Connect(function() uiSnd("click") fire(o.OnClick, name) end)
+		Library._armClick(x, function()
+			local i = table.find(items, name)
+			if not i then return end
+			table.remove(items, i)
+			removeRow(name, true)
+			changed()
+			fire(o.OnRemove, name, i)
+		end, o.ConfirmRemove == true)
+		rows[name] = row
+	end
+
+	item.Add = function(...)
+		local name = tostring((unself(item, ...)) or "")
+		if name == "" or table.find(items, name) then return false end
+		items[#items + 1] = name
+		addRow(name)
+		changed()
+		return true
+	end
+	item.Remove = function(...)
+		local name = tostring((unself(item, ...)) or "")
+		local i = table.find(items, name)
+		if not i then return false end
+		table.remove(items, i)
+		removeRow(name, true)
+		changed()
+		return true
+	end
+	item.Has = function(...) return table.find(items, tostring((unself(item, ...)))) ~= nil end
+	item.SetItems = function(...)
+		local list = unself(item, ...)
+		for name in pairs(table.clone(rows)) do removeRow(name, false) end
+		items = {}
+		for _, it in ipairs(type(list) == "table" and list or {}) do
+			local s = tostring(it)
+			if not table.find(items, s) then items[#items + 1] = s addRow(s) end
+		end
+		changed()
+	end
+	item.Set = item.SetItems
+	item.Clear = function() item.SetItems({}) end
+	item.Get = function() return snapshot() end
+	item.Instance = f
+	for _, name in ipairs(items) do addRow(name) end
+	head.Text = title .. (#items > 0 and ("  ·  " .. #items) or "")
+	emptyLbl.Visible = #items == 0
+	register(o.Flag, item, snapshot())
+	return item
+end
+
+-- PETIT BLOC DE PRESETS : un champ nom + « Enregistrer », puis la liste des presets sauvegardés. Chaque ligne : clic sur le nom =
+-- charger · ↻ = remplacer par l'état actuel · ✎ = renommer · ✕ = supprimer (2 clics, pour éviter les accidents).
+--   blk:CreatePresetManager({ Name = "Positions",
+--       Get   = function() return { pos = hrp.Position, ... } end,   -- l'état à enregistrer (Vector3 / CFrame / Color3 / tables acceptés)
+--       Apply = function(data, nom) ... end,                         -- appelé quand on clique sur un preset (data = ce que Get avait renvoyé)
+--       File = "Positions.json",       -- sauvegarde sur disque (dans le dossier de config) · sans File : valable jusqu'à la fermeture
+--       Flag = "positions",            -- (option) inclus aussi dans les configs
+--       Placeholder = "Nom…", Max = 40, ConfirmDelete = true, Notify = true,
+--       OnSave / OnLoad / OnDelete / OnRename = function(...) end, Callback = function(listeDesNoms) end })
+--   item.Save(nom) · item.Load(nom) · item.Delete(nom) · item.Rename(ancien, nouveau) · item.Has(nom) · item.Names() · item.Get(nom) (données)
+--   item.Clear() · item.Set(liste de { Name, Data }) · enregistrer sous un nom déjà pris = mettre à jour ce preset
+function Block:CreatePresetManager(o)
+	o = o or {}
+	local title = o.Name or "Presets"
+	local maxN = math.max(tonumber(o.Max) or 40, 1)
+	local confirmDel = o.ConfirmDelete ~= false
+	local presets = {}   -- { { Name = "...", Data = <valeur sérialisée> }, ... } dans l'ordre d'enregistrement
+	local file = o.File and (string.find(o.File, "/", 1, true) and o.File or ((Library.ConfigFolder or "Ui-Lib") .. "/" .. o.File)) or nil
+
+	local f, st = makeRow(self, 40, title)
+	f.Size = UDim2.new(1, 0, 0, 0)
+	f.AutomaticSize = AY
+	new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, f)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, f)
+	hover(f, st)
+	local titleLbl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18), Text = title, TextColor3 = T.Text, TextSize = 13,
+		Font = F_MED, TextXAlignment = LEFT, LayoutOrder = 0 }, f)
+	local inRow = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 28), LayoutOrder = 1 }, f)
+	local tb = new("TextBox", { Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, -94, 0, 24), BackgroundColor3 = T.Off, BackgroundTransparency = 0.4,
+		BorderSizePixel = 0, Text = "", PlaceholderText = o.Placeholder or "Nom du preset…", PlaceholderColor3 = Color3.fromRGB(125, 125, 132),
+		TextColor3 = T.Text, TextSize = 12, Font = F_REG, ClearTextOnFocus = false, TextXAlignment = LEFT, ClipsDescendants = true, ZIndex = 2 }, inRow)
+	corner(tb, 6)
+	local tst = stroke(tb, 0.9)
+	trackStyled(tb, tst, "input")
+	new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, tb)
+	tb.Focused:Connect(function() uiSnd("focus") tween(tst, { Transparency = 0.35 }, 0.2) end)
+	tb.FocusLost:Connect(function() tween(tst, { Transparency = Sty.InputStroke }, 0.3) end)
+	local saveBtn = new("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2), Size = UDim2.fromOffset(88, 24),
+		BackgroundColor3 = T.Accent, BackgroundTransparency = 0.75, Text = "Enregistrer", TextColor3 = T.Text, TextSize = 12, Font = F_MED,
+		AutoButtonColor = false, BorderSizePixel = 0 }, inRow)
+	corner(saveBtn, 6)
+	stroke(saveBtn, 0.55)
+	saveBtn.MouseEnter:Connect(function() tween(saveBtn, { BackgroundTransparency = 0.5 }, 0.15) end)
+	saveBtn.MouseLeave:Connect(function() tween(saveBtn, { BackgroundTransparency = 0.75 }, 0.2) end)
+	local emptyLbl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 20), Text = "Aucun preset enregistré", TextColor3 = T.ElementAccent,
+		TextSize = 12, Font = F_REG, TextXAlignment = LEFT, LayoutOrder = 2 }, f)
+
+	local function trim(s) return (string.gsub(string.gsub(tostring(s or ""), "^%s+", ""), "%s+$", "")) end
+	local function find(name)
+		for i, p in ipairs(presets) do if p.Name == name then return i end end
+		return nil
+	end
+	local function names()
+		local r = {}
+		for i, p in ipairs(presets) do r[i] = p.Name end
+		return r
+	end
+	local function say(msg, typ)
+		if o.Notify == false then return end
+		Library:Notify({ Title = title, Content = msg, Duration = 2.5, Type = typ or "Success" })
+	end
+	local function ensureFolders(path)
+		if not (makefolder and isfolder) then return end
+		local acc = ""
+		for seg in string.gmatch(string.match(path, "^(.*)/[^/]*$") or "", "[^/]+") do
+			acc = (acc == "") and seg or (acc .. "/" .. seg)
+			if not isfolder(acc) then makefolder(acc) end
+		end
+	end
+	local function saveFile()
+		if not (file and writefile) then return end
+		local out = {}
+		for i, p in ipairs(presets) do out[i] = { Name = p.Name, Data = p.Data } end
+		local ok, err = pcall(function()
+			ensureFolders(file)
+			writefile(file, HttpService:JSONEncode({ Version = 1, Presets = out }))
+		end)
+		if not ok then warn("[Ui-Lib] Presets : " .. tostring(err)) end
+	end
+	if file and readfile and isfile then
+		pcall(function()
+			if isfile(file) then
+				local d = HttpService:JSONDecode(readfile(file))
+				for _, p in ipairs(type(d) == "table" and type(d.Presets) == "table" and d.Presets or {}) do
+					if type(p) == "table" and type(p.Name) == "string" and p.Name ~= "" and not find(p.Name) then
+						presets[#presets + 1] = { Name = p.Name, Data = p.Data }
+					end
+				end
+			end
+		end)
+	end
+
+	local item = {}
+	local rowFrames = {}
+	local render
+	local function changed()
+		if o.Flag then Library.Flags[o.Flag] = copyVal(presets) end
+		saveFile()
+		fire(o.Callback, names())
+	end
+
+	local function load(name)
+		local i = find(name)
+		if not i then return false end
+		local data = Library._deser(presets[i].Data)
+		fire(o.Apply, data, name)
+		fire(o.OnLoad, name, data)
+		say("« " .. name .. " » chargé.")
+		return true
+	end
+	local function save(name)
+		name = trim(name)
+		if name == "" then
+			local n = #presets + 1
+			name = "Preset " .. n
+			while find(name) do n += 1 name = "Preset " .. n end
+		end
+		local okG, data = pcall(o.Get)
+		if not okG or data == nil then
+			say("Rien à enregistrer (Get n'a rien renvoyé).", "Warning")
+			return false
+		end
+		local ser = Library._ser(data)
+		local i = find(name)
+		if i then
+			presets[i].Data = ser
+			say("« " .. name .. " » mis à jour.")
+		else
+			if #presets >= maxN then say("Limite atteinte (" .. maxN .. " presets).", "Warning") return false end
+			presets[#presets + 1] = { Name = name, Data = ser }
+			say("« " .. name .. " » enregistré.")
+		end
+		changed()
+		render()
+		fire(o.OnSave, name, data)
+		return true
+	end
+	local function delete(name)
+		local i = find(name)
+		if not i then return false end
+		table.remove(presets, i)
+		changed()
+		render()
+		fire(o.OnDelete, name)
+		say("« " .. name .. " » supprimé.")
+		return true
+	end
+	local function rename(old, new_)
+		new_ = trim(new_)
+		local i = find(old)
+		if not i or new_ == "" or find(new_) then return false end
+		presets[i].Name = new_
+		changed()
+		render()
+		fire(o.OnRename, old, new_)
+		return true
+	end
+
+	-- [PATCH preset-preview] APERÇU EN DIRECT : passer la souris sur un preset (≈ 0,15 s) l'applique TEMPORAIREMENT ; quitter la ligne remet
+	-- l'état d'avant ; cliquer sur le nom garde le preset. Apply(data, nom, true) : le 3e argument vaut true pendant un aperçu (pour ne pas
+	-- notifier). Options : Preview = false (désactive) · Snapshot = function() (état à restaurer, par défaut Get) · Restore = function(état)
+	-- (par défaut Apply(état, nil, true)). Tactile : pas de survol, donc pas d'aperçu.
+	local preview, hoverTok, nameBtns = nil, 0, {}
+	local function baseTitle() return title .. (#presets > 0 and ("  ·  " .. #presets) or "") end
+	local function stopPreview()
+		hoverTok += 1
+		if not preview then return end
+		local snap = preview.snap
+		preview = nil
+		titleLbl.Text = baseTitle()
+		if o.Restore then fire(o.Restore, snap) else fire(o.Apply, snap, nil, true) end
+	end
+	local function startPreview(name)
+		if o.Preview == false then return end
+		local i = find(name)
+		if not i then return end
+		if not preview then
+			local okS, snap = pcall(o.Snapshot or o.Get)
+			if not okS or snap == nil then return end
+			local pv = { snap = snap }
+			preview = pv
+			task.spawn(function()   -- filet de sécurité : si plus aucune ligne n'est survolée (fenêtre fermée…), on restaure
+				while preview == pv do
+					task.wait(0.25)
+					if preview ~= pv then return end
+					local hovered = false
+					for _, b in ipairs(nameBtns) do
+						if b.Parent and b.GuiState ~= Enum.GuiState.Idle then hovered = true break end
+					end
+					if not hovered then stopPreview() return end
+				end
+			end)
+		end
+		preview.name = name
+		titleLbl.Text = title .. "  ·  aperçu : " .. name
+		fire(o.Apply, Library._deser(presets[i].Data), name, true)
+	end
+
+	function render()
+		stopPreview()
+		for _, r in ipairs(rowFrames) do pcall(function() r:Destroy() end) end
+		table.clear(rowFrames)
+		table.clear(nameBtns)
+		emptyLbl.Visible = #presets == 0
+		titleLbl.Text = baseTitle()
+		for i, p in ipairs(presets) do
+			local name = p.Name
+			local row = new("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = T.Off, BackgroundTransparency = 1, BorderSizePixel = 0,
+				LayoutOrder = i + 2 }, f)
+			corner(row, 6)
+			tween(row, { BackgroundTransparency = 0.55 }, 0.2)
+			local nb = new("TextButton", { Size = UDim2.new(1, -84, 1, 0), BackgroundTransparency = 1, Text = name, TextColor3 = T.Text, TextSize = 12,
+				Font = F_MED, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false }, row)
+			new("UIPadding", { PaddingLeft = UDim.new(0, 8) }, nb)
+			nameBtns[#nameBtns + 1] = nb
+			nb.MouseEnter:Connect(function()
+				tween(row, { BackgroundTransparency = 0.35 }, 0.12)
+				hoverTok += 1
+				local my = hoverTok
+				if preview then startPreview(name)   -- déjà en aperçu : on passe d'un preset à l'autre tout de suite
+				else task.delay(0.15, function() if hoverTok == my and nb.Parent then startPreview(name) end end) end
+			end)
+			nb.MouseLeave:Connect(function()
+				tween(row, { BackgroundTransparency = 0.55 }, 0.2)
+				hoverTok += 1
+				local my = hoverTok
+				task.delay(0.12, function() if hoverTok == my then stopPreview() end end)   -- laisse le temps d'entrer sur la ligne voisine
+			end)
+			nb.MouseButton1Click:Connect(function()
+				uiSnd("click")
+				hoverTok += 1
+				preview = nil   -- on GARDE ce qui est appliqué : plus rien à restaurer
+				titleLbl.Text = baseTitle()
+				load(name)
+			end)
+
+			local bDel = Library._miniBtn(row, "x", "✕", 24, true)
+			bDel.AnchorPoint, bDel.Position = Vector2.new(1, 0.5), UDim2.new(1, -3, 0.5, 0)
+			Library._armClick(bDel, function() delete(name) end, confirmDel)
+			local bRen = Library._miniBtn(row, "pencil", "✎", 24)
+			bRen.AnchorPoint, bRen.Position = Vector2.new(1, 0.5), UDim2.new(1, -29, 0.5, 0)
+			local bUp = Library._miniBtn(row, "refresh-cw", "↻", 24)
+			bUp.AnchorPoint, bUp.Position = Vector2.new(1, 0.5), UDim2.new(1, -55, 0.5, 0)
+			bUp.MouseButton1Click:Connect(function() uiSnd("click") save(name) end)   -- même nom : met à jour avec l'état actuel
+			bRen.MouseButton1Click:Connect(function()
+				uiSnd("click")
+				nb.Visible = false
+				local rb = new("TextBox", { Position = UDim2.fromOffset(2, 2), Size = UDim2.new(1, -88, 1, -4), BackgroundColor3 = T.Off, BackgroundTransparency = 0.25,
+					Text = name, TextColor3 = T.Text, TextSize = 12, Font = F_MED, TextXAlignment = LEFT, ClearTextOnFocus = false, BorderSizePixel = 0, ZIndex = 3 }, row)
+				corner(rb, 5)
+				new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, rb)
+				rb:CaptureFocus()
+				local done = false
+				rb.FocusLost:Connect(function(enter)   -- Entrée valide, cliquer ailleurs annule
+					if done then return end
+					done = true
+					if enter and trim(rb.Text) ~= "" and trim(rb.Text) ~= name and not find(trim(rb.Text)) then
+						rename(name, rb.Text)
+					else
+						if enter and find(trim(rb.Text)) and trim(rb.Text) ~= name then say("Ce nom existe déjà.", "Warning") end
+						render()
+					end
+				end)
+			end)
+			rowFrames[#rowFrames + 1] = row
+		end
+	end
+
+	local function onSaveClick()
+		if save(tb.Text) then tb.Text = "" end
+	end
+	saveBtn.MouseButton1Click:Connect(function() uiSnd("click") onSaveClick() end)
+	tb.FocusLost:Connect(function(enter) if enter and trim(tb.Text) ~= "" then onSaveClick() end end)
+
+	item.Save = function(...) return save((unself(item, ...))) end
+	item.Load = function(...) return load(tostring((unself(item, ...)))) end
+	item.Delete = function(...) return delete(tostring((unself(item, ...)))) end
+	item.Rename = function(...)
+		local a, b = unself(item, ...)
+		if a == nil then local x = { ... } a, b = x[2], x[3] end
+		return rename(tostring(a), tostring(b))
+	end
+	item.Has = function(...) return find(tostring((unself(item, ...)))) ~= nil end
+	item.Names = function() return names() end
+	item.Get = function(...)
+		local name = unself(item, ...)
+		local i = name ~= nil and find(tostring(name)) or nil
+		return i and Library._deser(presets[i].Data) or nil
+	end
+	item.Clear = function() presets = {} changed() render() end
+	item.Set = function(...)
+		local list = unself(item, ...)
+		presets = {}
+		for _, p in ipairs(type(list) == "table" and list or {}) do
+			if type(p) == "table" and type(p.Name) == "string" and p.Name ~= "" and not find(p.Name) then
+				presets[#presets + 1] = { Name = p.Name, Data = p.Data }
+			end
+		end
+		changed()
+		render()
+	end
+	item.Instance = f
+	render()
+	register(o.Flag, item, copyVal(presets))
+	return item
+end
+
 -- Minuteur / chronomètre : un temps affiché en grand, un bouton Démarrer / Pause et un bouton de remise à zéro.
 --   blk:CreateTimer({ Name = "Prochain événement", Duration = 90, Callback = function(state, secondes) end })
 --   Duration > 0 : compte à rebours (barre de progression en bas) · absent : chronomètre qui compte vers le haut.
@@ -14269,6 +14855,20 @@ function Tab:CreateBlock(o)
 	return blk
 end
 
+-- [PATCH search-scope] Portée de la recherche : win._scope = un onglet / sous-onglet (puce dans la barre de recherche).
+-- Un bloc est « dans la portée » si son onglet est la portée elle-même, un de ses sous-onglets ou un de ses onglets enfants.
+function Library._scopeAllows(win, t)
+	local sc = win and win._scope
+	if not sc then return true end
+	local guard = 0
+	while t and guard < 8 do
+		if t == sc then return true end
+		t = rawget(t, "Parent") or rawget(t, "ParentTab")
+		guard += 1
+	end
+	return false
+end
+
 -- Recherche globale : filtre les éléments de tous les onglets
 local function applySearch(win, q)
 	q = string.lower(q or "")
@@ -14280,12 +14880,15 @@ local function applySearch(win, q)
 	for _, tab in ipairs(win.Tabs) do
 		local total = 0
 		for _, blk in ipairs(tab:_allBlocks()) do
-			local blockHit = q ~= "" and string.find(string.lower(blk.Name), q, 1, true) ~= nil
+			local inSc = Library._scopeAllows(win, blk.Tab or tab)   -- [PATCH search-scope]
+			local blockHit = inSc and q ~= "" and string.find(string.lower(blk.Name), q, 1, true) ~= nil
 			local n = 0
 			for _, e in ipairs(blk.Entries) do
 				local vis = true
 				if active then
-					if q ~= "" then
+					if not inSc then
+						vis = false
+					elseif q ~= "" then
 						vis = blockHit or (e.Name ~= "" and string.find(string.lower(e.Name), q, 1, true) ~= nil)
 					end
 					if vis and mf then vis = Library:_isModifiedFrame(e.Frame) end
@@ -14295,7 +14898,7 @@ local function applySearch(win, q)
 				if active and vis and not e.CondHidden and not e.RuleHidden then n = n + 1 end
 			end
 			local show = (not active) or n > 0 or (blockHit and not mf)
-			blk.Frame.Visible = show and not blk.RuleHidden
+			blk.Frame.Visible = show and not blk.RuleHidden and not blk._userHidden
 			if active and show then total = total + math.max(n, 1) end
 			if expand and n > 0 and blk._isCollapsed and blk._isCollapsed() then blk:SetCollapsed(false) end
 		end
@@ -14512,7 +15115,7 @@ function Library._updateSearchResults(win, q)
 	for _, tab in ipairs(win.Tabs) do
 		for _, blk in ipairs(tab:_allBlocks()) do
 			for _, e in ipairs(blk.Entries) do
-				if e.Name and e.Name ~= "" and e.Frame and not e.CondHidden and not seen[e.Frame] then
+				if e.Name and e.Name ~= "" and e.Frame and not e.CondHidden and not seen[e.Frame] and Library._scopeAllows(win, blk.Tab or tab) then   -- [PATCH search-scope]
 					local pos = string.find(string.lower(e.Name), q, 1, true)
 					if pos then
 						seen[e.Frame] = true
@@ -14993,6 +15596,12 @@ function Tab:CreateSubTabs(list)
 			if s.PillIcon then tween(s.PillIcon, { ImageColor3 = on and T.Text or T.ElementAccent }, 0.25) end
 		end
 		parent.CurrentSub = sub
+		if Library._settingsReady and not parent._restoringSub then   -- [PATCH remember-subtab] mémorisé (sauvegarde auto, clé « ui.lastsubs »)
+			local ls = Library._lastSubs
+			if type(ls) ~= "table" then ls = {} Library._lastSubs = ls end
+			ls[tostring(parent.Name)] = sub.SubName
+			Library.Flags["ui.lastsubs"] = ls
+		end
 		if sub.OnShow and prev ~= nil then pcall(sub.OnShow) end
 		moveIndicator(prev ~= nil)
 		Library._busyUntil = os.clock() + 0.5
@@ -15099,7 +15708,15 @@ function Tab:CreateSubTabs(list)
 		end)
 	end
 	relayout()
-	if parent.SubTabs[1] then select(parent.SubTabs[1]) end
+	if parent.SubTabs[1] then
+		-- [PATCH remember-subtab] on rouvre le sous-onglet où l'on était la dernière fois (s'il existe encore), sinon le premier
+		local first = parent.SubTabs[1]
+		local saved = type(Library._lastSubs) == "table" and Library._lastSubs[tostring(parent.Name)] or nil
+		if type(saved) == "string" and rawget(parent.SubTabs, saved) then first = parent.SubTabs[saved] end
+		parent._restoringSub = true
+		select(first)
+		parent._restoringSub = nil
+	end
 	return parent.SubTabs
 end
 
@@ -17312,6 +17929,150 @@ function Library:CreateWindow(cfg)
 	end)
 	win.ModChip = modChip
 	Library:_paintModChip()
+
+	-- [PATCH search-scope] PUCE D'ONGLET dans la barre de recherche globale.
+	--   Tape le début d'un nom d'onglet ou de sous-onglet (« Ho », ou « tab ho ») : un texte grisé propose la suite (« me »).
+	--   Appuie sur TAB : le nom devient une petite boîte « Home » dans la barre, l'onglet s'ouvre, et ce que tu écris ensuite
+	--   ne cherche QUE dans cet onglet (sous-onglets et onglets enfants compris). Pour une puce de sous-onglet, la recherche
+	--   reste dans ce sous-onglet. Retirer la puce : clic dessus, ou Retour arrière quand la barre est vide.
+	--   API : win:SetSearchScope(nomOuOnglet | nil) · win:GetSearchScope()
+	do
+		local padObj = search:FindFirstChildOfClass("UIPadding")
+		local PAD0, CHIP_X = 36, 32
+		local chip = new("TextButton", { Name = "ScopeChip", AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(40, 20),
+			BackgroundColor3 = T.Accent, BackgroundTransparency = 0.75, Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+			Visible = false, ZIndex = search.ZIndex + 3 }, search)
+		roundOf(chip)
+		new("UIStroke", { Color = T.Accent, Thickness = 1, Transparency = 0.45, ApplyStrokeMode = BORDER }, chip)
+		local chipLbl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Text = "", TextColor3 = T.Text,
+			TextSize = 12, Font = F_BOLD, TextTruncate = Enum.TextTruncate.AtEnd, BorderSizePixel = 0, ZIndex = search.ZIndex + 4 }, chip)
+		attachTip(chip, "Recherche limitée à cet onglet. Clique (ou Retour arrière sur une barre vide) pour retirer.")
+		local ghost = new("TextLabel", { Name = "ScopeGhost", BackgroundTransparency = 1, Text = "", TextColor3 = T.Text, TextTransparency = 0.62,
+			TextSize = search.TextSize, Font = search.Font, TextXAlignment = Enum.TextXAlignment.Left, BorderSizePixel = 0,
+			Active = false, Visible = false, ZIndex = search.ZIndex + 1 }, search)
+
+		local function shortName(t)
+			if t.SubName then return tostring(t.SubName) end
+			local n = tostring(t.Name or "")
+			n = string.match(n, "([^/]+)$") or n
+			n = string.gsub(n, "^%s+", "")
+			n = string.gsub(n, "%s+$", "")
+			return n
+		end
+		local function allTabs()
+			local out = {}
+			for _, t in ipairs(win.Tabs) do
+				if not t.RuleHidden then
+					out[#out + 1] = t
+					for _, s in ipairs(t.SubTabs or {}) do out[#out + 1] = s end
+				end
+			end
+			return out
+		end
+		-- meilleur onglet pour un texte : 0 = nom exact, 1 = début du nom, 2 = contenu dans le nom
+		local function lookup(q)
+			q = string.lower(q)
+			if q == "" then return nil end
+			local best, bestRank
+			for _, t in ipairs(allTabs()) do
+				local nm = string.lower(shortName(t))
+				local rank
+				if nm == q then rank = 0
+				elseif string.sub(nm, 1, #q) == q then rank = 1
+				elseif string.find(nm, q, 1, true) then rank = 2 end
+				if rank and (not bestRank or rank < bestRank) then best, bestRank = t, rank end
+			end
+			return best, bestRank
+		end
+		local function findTab(raw)   -- accepte « ho » comme « tab ho »
+			local s = string.gsub(raw, "\t", "")
+			s = string.gsub(s, "^%s+", "")
+			s = string.gsub(s, "%s+$", "")
+			local t, r, q
+			local stripped = string.match(s, "^[Tt][Aa][Bb]%s+(.+)$")
+			if stripped then t, r = lookup(stripped) q = stripped end
+			if not t then t, r = lookup(s) q = s end
+			return t, r, q
+		end
+
+		local function refreshGhost()
+			local shown = false
+			if search:IsFocused() and search.Text ~= "" then
+				local t, r, q = findTab(search.Text)
+				if t and r == 1 then
+					local rem = string.sub(shortName(t), #q + 1)
+					local x = search.TextBounds.X + 1
+					local aw = search.AbsoluteSize.X / math.max(pxScale(), 0.05)
+					if rem ~= "" and x < aw - 80 then
+						ghost.Text = rem
+						ghost.Position = UDim2.new(0, x, 0, 0)
+						ghost.Size = UDim2.new(1, -x, 1, 0)
+						shown = true
+					end
+				end
+			end
+			ghost.Visible = shown
+		end
+
+		local function setScope(t)
+			win._scope = t
+			local padL = PAD0
+			if t then
+				local nm = shortName(t)
+				chipLbl.Text = nm
+				local w = math.clamp(math.ceil(measureText(nm, 12, F_BOLD).X) + 18, 28, 100)
+				chip.Size = UDim2.fromOffset(w, 20)
+				padL = CHIP_X + w + 6
+				chip.BackgroundTransparency = 1
+				chip.Visible = true
+				tween(chip, { BackgroundTransparency = 0.75 }, 0.2)
+			else
+				chip.Visible = false
+			end
+			if padObj then padObj.PaddingLeft = UDim.new(0, padL) end
+			chip.Position = UDim2.new(0, CHIP_X - padL, 0.5, 0)   -- (le padding décale les enfants : on recale la puce et la loupe)
+			sIcon.Position = UDim2.new(0, 12 - padL, 0.5, 0)
+			applySearch(win, search.Text)
+			if Library._updateSearchResults then Library._updateSearchResults(win, search.Text) end
+			refreshGhost()
+		end
+		chip.MouseButton1Click:Connect(function() uiSnd("click") setScope(nil) end)
+
+		function win:SetSearchScope(v)
+			local t = v
+			if type(v) == "string" then t = lookup(v) end
+			setScope(t)
+			return t
+		end
+		function win:GetSearchScope() return win._scope end
+
+		search:GetPropertyChangedSignal("Text"):Connect(function()
+			if string.find(search.Text, "\t", 1, true) then   -- la touche Tab ne doit jamais s'écrire dans la barre
+				search.Text = string.gsub(search.Text, "\t", "")
+				return
+			end
+			refreshGhost()
+		end)
+		search:GetPropertyChangedSignal("TextBounds"):Connect(refreshGhost)
+		search.Focused:Connect(refreshGhost)
+		search.FocusLost:Connect(refreshGhost)
+
+		track(UIS.InputBegan:Connect(function(i)
+			if not search:IsFocused() then return end
+			if i.KeyCode == Enum.KeyCode.Tab then
+				local t = findTab(search.Text)
+				if t then
+					uiSnd("tab")
+					search.Text = ""
+					setScope(t)
+					pcall(function() t:Select() end)
+				end
+				if not search:IsFocused() then task.defer(function() search:CaptureFocus() end) end
+			elseif i.KeyCode == Enum.KeyCode.Backspace and search.Text == "" and win._scope then
+				setScope(nil)
+			end
+		end))
+	end
 
 	-- ------------------------------------------------------------------
 	-- Barre d'état du bas (type Classique) : FPS / ms à gauche, petits messages au centre, boutons à droite
